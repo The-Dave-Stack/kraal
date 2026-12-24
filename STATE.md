@@ -1,0 +1,29 @@
+# Kraal — Project State
+
+- **Last updated:** 2026-12-24
+- **Stage:** Initial repository scaffolded (design & docs only; no code, no remote pushed, no GitHub fork created yet).
+- **Tested Cookout version:** See [`cookout-compat.txt`](cookout-compat.txt) (`0.26.0`).
+
+---
+
+## Milestones
+
+- [x] **Scaffold repository** — Created the initial Kraal repository scaffold with vision, architecture v0.2, threat-model stub, Cookout fork sync strategy, distilled reference notes, and ADRs `0001`–`0006`.
+- [ ] **Owner review & decisions:**
+  - Review scaffolded docs and ADRs.
+  - Confirm GitHub creation of `The-Dave-Stack/kraal` and MIT fork `The-Dave-Stack/cookout` (and whether private or public to start).
+  - Confirm ADRs `0002`–`0006` (two sibling repos, release sync workflow, SSH socket forwarding transport, zero secrets in `node sync`, epic-per-node in v1, plus personal-repos-only for M1).
+  - Choose Kraal's license (currently omitted pending decision).
+- [ ] **M0 — Read-only `herdr-core` / `herdr-app` remote audit + Threat Model:**
+  - Audit what `herdr-core` and `herdr-app` already support for remote sockets / multi-daemon UI; turn gaps into a concrete request for the `custom-herdr-app` maintainer.
+  - Complete `docs/threat-model.md` before touching any remote machine.
+- [ ] **M1 — First remote Kraal node (personal repos only):**
+  - Provision one native Linux remote node over SSH/Tailscale (`herdr-core` + harnesses + `parallel-work` + optional Cookout CLI).
+  - Run one full personal epic manually placed on the remote node, controlled from local `herdr-app`.
+- [ ] **M2 — `kraal` CLI (`node init`, `node sync`, `node status`):**
+  - Repeatable node installer, declarative non-secret user profile sync, and readiness/quota/load telemetry.
+  - Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
+- [ ] **M3 — Auto-scheduler (v2 placement):**
+  - Automated placement scoring readiness (data locality) → per-account subscription quota → live CPU/RAM load.
+- [ ] **M4 — Multi-user / Team packaging:**
+  - Optional Incus VM-per-person wrapper + Cookout + generic single-hub policy/gates engine + chat gateway.

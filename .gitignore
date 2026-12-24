@@ -1,0 +1,15 @@
+# Local agent work & scratch state
+.agents/work/
+
+# Secrets & environment files
+.env
+.env.*
+*.env
+*.key
+secrets/
+
+# Local runtime & OS artifacts
+.DS_Store
+*.log
+node_modules/
+dist/
