@@ -11,5 +11,6 @@ secrets/
 # Local runtime & OS artifacts
 .DS_Store
 *.log
+*.comments.json
 node_modules/
 dist/

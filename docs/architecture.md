@@ -1,6 +1,6 @@
 # Kraal — Architecture (v0.2)
 
-**Kraal** is a federated, multi-machine agent execution and visualization platform. Each machine runs its own native Kraal node (`herdr-core` + harnesses + `parallel-work` + user toolchain), and a single local **`herdr-app`** client aggregates all of a user's nodes over SSH or Tailscale.
+**Kraal** is a federated, multi-machine agent execution and visualization platform. Each machine runs its own native Kraal node (`herdr-core` + harnesses + `parallel-work` + user toolchain), and a single local **`herdr-app`** client aggregates all of a user's nodes over SSH socket forwarding (optionally over Tailscale).
 
 ---
 
@@ -27,17 +27,18 @@
                 +------------+-------------+------------+
                              | (optional)  | (git: repos & PRs)
                              v             v
-            +-------------------------------+
-            |  OPTIONAL COLLABORATION LAYER |
-            |  - Cookout (shared board)     |
-            |  - Policy/gates (single hub)  |
-            |  - Chat bridge (Slack, etc.)  |
-            +-------------------------------+
+            +-------------------------------------------+
+            |  COLLABORATION LAYER (ALL NODES: LOCAL &  |
+            |  REMOTE — OPTIONAL MODULE, SHARED FABRIC) |
+            |  - Cookout (shared board)                 |
+            |  - Policy/gates (single hub writer)       |
+            |  - Chat bridge (Slack, etc.)              |
+            +-------------------------------------------+
 ```
 
 - **Mandatory core:** Native Kraal node on any Linux OS + federated multi-node `herdr-app` + `kraal` CLI.
 - **Optional host isolation:** On shared multi-user servers, install each user's Kraal node inside an Incus VM (or container). Kraal itself does not depend on Incus or Docker.
-- **Optional collaboration & governance:** Cookout (shared board across nodes/people), single-hub policy/gates engine (one writer for permissions table, ledger, and bridge; other nodes get skill + hook only), and chat bridge.
+- **Optional collaboration & governance (spans ALL nodes — local and remote alike):** Cookout (one shared board connecting every human and agent across all local and remote nodes uniformly), single-hub policy/gates engine (one authoritative writer for permissions table, ledger, and bridge; every local and remote node attaches with skill + hook only), and chat bridge.
 
 ---
 
