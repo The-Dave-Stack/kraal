@@ -8,7 +8,7 @@
 
 | Component | Role | Status / License |
 | --- | --- | --- |
-| **`herdr-core` (`hc`)** | Terminal bus: spawn, read, and message agent terminals inside a node; review callbacks | Upstream `herdr` (license to verify) |
+| **`herdr-core` (`hc`)** | Terminal bus: spawn, read, and message agent terminals across local and remote machines (`hc machine` over SSH stdio) | **Apache-2.0** (verified via `hc --licenses`, `0.1.23`) |
 | **`herdr-app` / `pw-desk`** | Visual workspace UI: spaces, tabs, compaction, review launcher, notes, privacy mode | Owner's mods (license to choose; extract any org-specific config) |
 | **`parallel-work`** | Multi-agent engineering methodology + plugin: PM, coordinator, builder, reviewer, QA, architect roles; worktree lanes; hook-enforced gates | Owner's plugin (license to choose) |
 | **`cookout`** *(optional, recommended)* | Shared board where humans and agents collaborate (channels, threads, mentions, runner that wakes agents) | **MIT** (`mattpocock/cookout`, since 2026-12-20 in `f9078b2`; `0.25.0` is the first release after it). Upstream Antigravity harness issue `#953` still open |
@@ -51,7 +51,7 @@ Kraal is structured around five modular interfaces so no deployment choice becom
 ## 5. Open Questions
 
 - **Kraal license:** Not yet selected (candidates: Apache-2.0 or AGPL-3.0).
-- **Component licenses:** Verify/select licenses for `parallel-work`, `pw-desk`, and upstream `herdr-core`.
+- **Component licenses:** Verify/select licenses for `parallel-work` and `pw-desk` (`herdr-core` is Apache-2.0; `cookout` is MIT).
 - **v1 scope:** Include full `parallel-work` multi-machine execution from v1, or ship Answer + Review modes first?
 - **Distribution:** Self-hosted only, or hosted offering later?
 - **Model credentials on shared hosts:** Per-person seats in isolated VMs vs. organization API keys.

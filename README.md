@@ -21,7 +21,8 @@ The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.t
 
 - [Vision](docs/vision.md) — building blocks, differentiators, the five swappable interfaces, and open questions.
 - [Architecture (v0.2)](docs/architecture.md) — federated topology, core contracts, security boundaries, and milestones (M0–M4).
-- [Threat Model (M0 stub)](docs/threat-model.md) — `NodeTransport` threat model required before provisioning the first remote node (M1).
+- [Threat Model (M0 complete)](docs/threat-model.md) — `NodeTransport` & node security controls required before M1.
+- [M0 `herdr` Remote Audit](docs/m0-herdr-remote-audit.md) — verified native multi-machine capabilities in `hc 0.1.23` and `herdr-app 0.1.21`.
 - [Cookout Fork Strategy](docs/cookout-fork-strategy.md) — upstream provenance-based release sync, workflow safety, separate migrations, and SDK-first `PATCHES.md` discipline.
 - [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0006`.
 - [Reference Notes](docs/references/) — distilled patterns for multi-owner hubs, policy/gates concepts, `herdr-app` + Cookout integration, and structured board action buttons.
@@ -32,7 +33,7 @@ The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.t
 ## Open Questions (Pending Maintainer Decision)
 
 1. **Kraal license:** Not yet chosen (no `LICENSE` file committed yet; candidates include Apache-2.0 or AGPL-3.0).
-2. **Component licenses:** Verify and align licenses for `parallel-work`, `pw-desk`, and upstream `herdr-core`. (`cookout` is MIT since 2026-12-20, commit `f9078b2`; `0.25.0` is the first release after it.)
+2. **Component licenses:** Verify and align licenses for `parallel-work` and `pw-desk`. (`herdr-core` / `hc` is **Apache-2.0**, verified in M0; `cookout` is **MIT** since 2026-12-20, commit `f9078b2`, with `0.25.0` as the first release after it.)
 3. **v1 scope:** Ship `parallel-work` multi-machine execution from v1, or start with Answer + Review modes first?
 4. **Distribution:** Self-hosted only, or hosted/cloud offering later?
 5. **Model credentials on shared team hosts:** Per-person seats in isolated VMs vs. organization API keys.

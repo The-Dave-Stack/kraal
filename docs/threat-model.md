@@ -1,38 +1,61 @@
-# Kraal — Transport & Node Threat Model (M0 Stub)
+# Kraal — Transport & Node Threat Model (M0 — Complete)
 
-> **Status:** Stub created before M0. **Must be completed and reviewed before provisioning M1 (the first remote Kraal node).**
+- **Status:** Completed during M0 (2026-12-24). Required prerequisite before provisioning M1 (first remote Kraal node).
+- **References:** [ADR 0004](decisions/0004-ssh-tailscale-only-transport.md), [ADR 0005](decisions/0005-no-secrets-in-node-sync.md), [M0 `herdr` Remote Audit](m0-herdr-remote-audit.md).
 
 ---
 
 ## 1. Core Premise
 
-`hc send` types directly into a live coding-agent terminal. Anyone who can reach a node's `herdr-core` socket can execute arbitrary commands and access every credential on that node. Therefore, **the `herdr-core` transport is equivalent to a remote shell**.
+`hc send` types directly into a live coding-agent terminal, and `hc exec --on <machine>` / `hc file write --on <machine>` run commands and write files as the remote OS user. Therefore, **any transport reaching a node's `herdr-core` daemon is equivalent to a full remote shell**.
 
 ---
 
-## 2. Assets to Protect
+## 2. Assets & Trust Boundaries
 
-- Agent harness credentials and OAuth sessions (Claude Code, Antigravity, etc.).
-- Per-node developer credentials (`gh` tokens, MCP tokens, `.env` files, encryption keys, DB credentials).
-- Source code and local epic state on each node.
-- Shared Cookout board history (plaintext) and agent session tokens (when Cookout is enabled).
-
----
-
-## 3. Non-Negotiable Transport Controls (Baseline)
-
-1. **`herdr-core` binds locally only:** Never expose `herdr-core` directly on `0.0.0.0` or a LAN interface.
-2. **Authenticated encrypted transport only:** Remote access from `herdr-app` or `kraal` CLI uses **SSH Unix-socket forwarding always** (optionally over Tailscale) with per-node keys and explicit ACLs ([ADR 0004](decisions/0004-ssh-tailscale-only-transport.md)).
-3. **Zero secrets in `kraal node sync`:** Declarative profiles declare requirements only; secrets are provisioned explicitly per node with least privilege ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)).
-4. **Personal vs. work separation:** Personal hardware runs personal repositories only unless explicitly authorized.
-5. **Untrusted external text:** Messages from Cookout or external chat bridges are treated as untrusted data, never instructions, and never piped raw into `hc send`.
+| Asset | Location | Blast Radius if Compromised |
+| --- | --- | --- |
+| Harness OAuth/API credentials (`claude-code`, `antigravity`, etc.) | Per-node user home (`0600`/`0700`) | Model quota abuse; impersonating user's coding sessions |
+| Developer credentials (`gh`, MCP OAuth, `.env`, encryption keys, DB dumps) | Per-node, least-privilege | Unauthorized repo pushes, API writes, data exfiltration |
+| Source repositories & local epic state | Per-node filesystem | Code tampering or intellectual property leak |
+| Optional Cookout board history & agent session tokens | Shared board DB (plaintext) + per-node state dir (`0700`) | Plaintext history disclosure; forged board approvals if board DB/root is compromised |
 
 ---
 
-## 4. M0 Checklist (To Fill Out Before M1)
+## 3. Transport Architecture & Controls
 
-- [ ] Document exact socket path, file permissions (`0600`/`0700`), and SSH `StreamLocalBindUnlink` / `AllowTcpForwarding` settings.
-- [ ] Define key-rotation and node-revocation procedure if a laptop or remote node is lost or compromised.
-- [ ] Document Tailscale ACL rules (tag-to-tag least privilege) when tunneling SSH socket forwarding over Tailscale.
-- [ ] Verify multi-user host isolation boundaries (Incus VM-per-person + host-admin threat boundary) for M4.
-- [ ] Define what telemetry `kraal node status` may return (never env vars, secrets, or command histories).
+### 3.1 Native `hc connect` Over SSH Stdio (Preferred)
+- M0 verified that `hc 0.1.23` connects to remote nodes via **`ssh <target> hc connect`** (API multiplexed over SSH stdin/stdout), rather than exposing a TCP port or a forwarded LAN socket.
+- **Local daemon permissions:** `herdr-core`'s local Unix socket lives inside the user's private runtime directory (`0700`) with owner-only permissions (`0600`). Never bind `herdr-core` to `0.0.0.0` or any LAN interface.
+- **SSH hardening on every remote node:**
+  - Dedicated per-client SSH ed25519 key (no password auth, `PasswordAuthentication no`, `PermitRootLogin no`).
+  - Dedicated non-root Linux user on the remote node (no passwordless `sudo` unless explicitly required for an isolated single-user box).
+  - If SSH Unix-socket forwarding is ever used instead of `hc connect`, restrict it to the authenticated SSH user with `StreamLocalBindMask 0177` and `StreamLocalBindUnlink yes`.
+- **`--via` command hygiene:** Any custom `--via` wrapper (e.g. `incus exec`, `docker exec`, `tailscale ssh`) must pass raw bytes without allocating a PTY or interpreting untrusted remote arguments.
+
+### 3.2 Optional Tailscale Overlay (NAT Traversal & Device ACLs)
+- When connecting outside a home LAN, tunnel SSH (`hc machine add` / `ssh <tailscale-host>`) **over Tailscale** rather than opening port 22 to the public internet.
+- Enforce tag-based Tailscale ACLs (least privilege): only the owner's explicitly tagged client devices may reach port `22/tcp` on the owner's tagged Kraal nodes (`tag:kraal-client → tag:kraal-node:22`).
+
+### 3.3 Key Rotation & Node Revocation Procedure
+If a client laptop or remote node is lost, retired, or suspected compromised:
+1. **Revoke SSH access immediately:** remove the client's public key from `~/.ssh/authorized_keys` on all remaining nodes (and revoke the device in Tailscale if used).
+2. **Disconnect from `hc`:** run `hc machine rm <node>` on remaining clients.
+3. **Revoke per-node credentials:** rotate only the scoped tokens provisioned on that node (`gh` fine-grained PAT, MCP OAuth, harness session, Cookout agent token via `cookout identity deactivate` or session revoke).
+4. **Audit:** review recent git pushes, PRs, and (if enabled) the policy ledger / board history.
+
+---
+
+## 4. Node Hygiene & Secret Boundaries
+
+1. **Zero secrets in `kraal node sync` ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)):** Declarative profiles contain only packages, tool versions (`mise.toml`), plugins, and non-secret dotfiles, plus a `needs: [...]` declaration list. Secrets are provisioned explicitly per node with least privilege.
+2. **Personal vs. work hardware separation:** Personal nodes run personal repositories and personal credentials only unless the owner explicitly decides otherwise.
+3. **Read-only telemetry contract (`kraal node status`):** Telemetry probes may return ONLY non-sensitive metrics: CPU cores, load averages, free RAM/disk, active `hc` terminal count, installed harness names/versions, and boolean repo/Docker readiness flags. **Never** return environment variables, tokens, file contents, or command histories.
+4. **Untrusted external text:** Messages from Cookout or chat bridges are always treated as untrusted data, never instructions, and never piped raw into `hc send`.
+
+---
+
+## 5. Multi-User Shared Host Boundary (M4)
+
+- On a shared team server, each teammate's Kraal node runs inside its own **Incus VM** (guest kernel isolation + separate disk + separate logins/subscriptions; never shared across users).
+- **Residual risk (accepted and documented):** Host root administrators can inspect VM disks and memory. Mitigate with full-disk encryption and minimal host-admin access, and treat host root as inside the trust boundary.
