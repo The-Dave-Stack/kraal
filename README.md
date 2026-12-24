@@ -23,6 +23,7 @@ The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.t
 - [Architecture (v0.2)](docs/architecture.md) — federated topology, core contracts, security boundaries, and milestones (M0–M4).
 - [Threat Model (M0 complete)](docs/threat-model.md) — `NodeTransport` & node security controls required before M1.
 - [M0 `herdr` Remote Audit](docs/m0-herdr-remote-audit.md) — verified native multi-machine capabilities in `hc 0.1.23` and `herdr-app 0.1.21`.
+- [M1 Incus VM Node Runbook](docs/m1-incus-node-runbook.md) — verified provisioning steps, gotchas, and M2 CLI blueprints (`host prepare`, `node init`, `node check`).
 - [Cookout Fork Strategy](docs/cookout-fork-strategy.md) — upstream provenance-based release sync, workflow safety, separate migrations, and SDK-first `PATCHES.md` discipline.
 - [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0008`.
 - [Reference Notes](docs/references/) — distilled patterns for multi-owner hubs, policy/gates concepts, `herdr-app` + Cookout integration, and structured board action buttons.

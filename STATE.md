@@ -1,7 +1,7 @@
 # Kraal — Project State
 
 - **Last updated:** 2026-12-24
-- **Stage:** Paso 3 (**M0**) complete — read-only `herdr-core`/`herdr-app` remote audit (`docs/m0-herdr-remote-audit.md`) and full threat model (`docs/threat-model.md`) completed & pushed. Ready for **M1** (first remote Kraal node, personal repos only) pending owner review.
+- **Stage:** **M1** infrastructure validated (isolated Incus VM node provisioned, verified, and linked via `hc`; ADR `0007` & `0008` accepted; M1 runbook published). Handing off ongoing backlog, epic scoping, and M2 TypeScript CLI development to **`kraal-pm`** (`parallel-work` PM, GitHub Issues tracker).
 - **Tested Cookout version:** See [`cookout-compat.txt`](cookout-compat.txt) (`0.26.0`).
 
 ---
@@ -19,11 +19,16 @@
 - [x] **Paso 3 (M0) — Read-only `herdr-core` / `herdr-app` remote audit + Threat Model:**
   - Verified `hc 0.1.23` (**Apache-2.0**) and `herdr-app 0.1.21` already ship native multi-machine support (`hc machine add` over SSH stdio `hc connect`, `--via`, `--install`, `--temp`, `space.new { machine }`, `<machine>/` prefixed IDs, remote mod APIs). Zero `herdr-core` code changes required for M1.
   - Documented full audit in `docs/m0-herdr-remote-audit.md` and completed `docs/threat-model.md`.
-- [ ] **M1 — First remote Kraal node (personal repos only):**
-  - Provision one native Linux remote node over SSH/Tailscale (`herdr-core` + harnesses + `parallel-work` + optional Cookout CLI).
-  - Run one full personal epic manually placed on the remote node, controlled from local `herdr-app`.
-- [ ] **M2 — `kraal` CLI (`node init`, `node sync`, `node status`):**
-  - Repeatable node installer, declarative non-secret user profile sync, and readiness/quota/load telemetry.
+- [x] **ADRs `0007` & `0008` accepted:**
+  - `0007`: `1 node = 1 environment` (native on small hosts, N isolated VMs/containers on large hosts from M2 onward).
+  - `0008`: TypeScript + Node 24 + `pnpm` as the primary stack for Kraal CLI and codebase.
+- [~] **M1 — First remote Kraal node (personal repos only):**
+  - [x] Validated native remote `agy` execution controlled from local `herdr-app`.
+  - [x] Provisioned isolated Incus VM node (`Ubuntu 24.04`, 4 vCPU, 6 GiB RAM, 40 GiB disk), linked via SSH `ProxyCommand` (`hc 0.1.23`, `Linger=yes`, 10/10 tools verified, zero secrets copied), and documented full runbook in `docs/m1-incus-node-runbook.md`.
+  - [ ] Operator logins (`gh` fine-grained PAT + `agy`) and first remote epic execution (orchestrated by `kraal-pm`).
+- [ ] **M2 — `kraal` TypeScript CLI (`host prepare`, `node init`, `node check`, `node sync`, `node status`):**
+  - First epic candidate (local): TypeScript CLI scaffold + `kraal node check` (managed by `kraal-pm`).
+  - Subsequent epics: `kraal host prepare`, `kraal node init`, declarative non-secret `node sync`, and `node status` (running on the remote Incus VM node).
   - Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
 - [ ] **M3 — Auto-scheduler (v2 placement):**
   - Automated placement scoring readiness (data locality) → per-account subscription quota → live CPU/RAM load.
