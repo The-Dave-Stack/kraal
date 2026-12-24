@@ -1,6 +1,6 @@
 # Kraal — Architecture (v0.2)
 
-**Kraal** is a federated, multi-machine agent execution and visualization platform. Each machine runs its own native Kraal node (`herdr-core` + harnesses + `parallel-work` + user toolchain), and a single local **`herdr-app`** client aggregates all of a user's nodes over SSH socket forwarding (optionally over Tailscale).
+**Kraal** is a federated, multi-node agent execution and visualization platform. Each **Kraal node** is a self-contained Linux **environment** (`herdr-core` + harnesses + `parallel-work` + user toolchain) — either installed natively on a small host or running as one of several isolated VMs/containers on a larger host ([ADR 0007](decisions/0007-node-equals-environment.md)) — and a single local **`herdr-app`** client aggregates all of a user's nodes over SSH stdio (`hc connect`) or custom `--via` transports.
 
 ---
 
@@ -36,8 +36,8 @@
             +-------------------------------------------+
 ```
 
-- **Mandatory core:** Native Kraal node on any Linux OS + federated multi-node `herdr-app` + `kraal` CLI.
-- **Optional host isolation:** On shared multi-user servers, install each user's Kraal node inside an Incus VM (or container). Kraal itself does not depend on Incus or Docker.
+- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraal` CLI (`node init`, `node check`, `node sync`, `node status`).
+- **One node = one environment ([ADR 0007](decisions/0007-node-equals-environment.md)):** Small hosts run 1 native node directly on the OS; larger hosts can run **N isolated nodes** (e.g. Incus VMs or containers) on the same physical machine, each connected uniformly via `hc machine add` (`--via` SSH / `incus exec` / `docker exec`). Kraal supports both from M2 onward.
 - **Optional collaboration & governance (spans ALL nodes — local and remote alike):** Cookout (one shared board connecting every human and agent across all local and remote nodes uniformly), single-hub policy/gates engine (one authoritative writer for permissions table, ledger, and bridge; every local and remote node attaches with skill + hook only), and chat bridge.
 
 ---

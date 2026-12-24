@@ -24,7 +24,7 @@ The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.t
 - [Threat Model (M0 complete)](docs/threat-model.md) — `NodeTransport` & node security controls required before M1.
 - [M0 `herdr` Remote Audit](docs/m0-herdr-remote-audit.md) — verified native multi-machine capabilities in `hc 0.1.23` and `herdr-app 0.1.21`.
 - [Cookout Fork Strategy](docs/cookout-fork-strategy.md) — upstream provenance-based release sync, workflow safety, separate migrations, and SDK-first `PATCHES.md` discipline.
-- [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0006`.
+- [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0007`.
 - [Reference Notes](docs/references/) — distilled patterns for multi-owner hubs, policy/gates concepts, `herdr-app` + Cookout integration, and structured board action buttons.
 - [Project State](STATE.md) — live milestone status and next actions.
 
