@@ -1,7 +1,7 @@
 # ADR 0004: SSH / Tailscale-Only Transport for Remote `herdr-core`
 
 - **Date:** 2026-12-21
-- **Status:** Proposed (awaiting owner; threat model required in M0)
+- **Status:** Accepted (2026-12-24; threat model required in M0)
 
 ## Context
 

@@ -1,7 +1,7 @@
 # ADR 0002: Two Sibling Repositories, No Git Submodule
 
 - **Date:** 2026-12-24
-- **Status:** Proposed (awaiting owner)
+- **Status:** Accepted (2026-12-24)
 
 ## Context
 

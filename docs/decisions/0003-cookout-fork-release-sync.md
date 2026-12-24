@@ -1,7 +1,7 @@
 # ADR 0003: Cookout Fork Release Sync (First-Parent Version Commit + Provenance Cross-Check)
 
 - **Date:** 2026-12-24
-- **Status:** Proposed (awaiting owner)
+- **Status:** Accepted (2026-12-24)
 
 ## Context
 

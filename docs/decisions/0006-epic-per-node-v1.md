@@ -1,7 +1,7 @@
 # ADR 0006: Epic-per-Node Placement in v1
 
 - **Date:** 2026-12-21
-- **Status:** Proposed (awaiting owner)
+- **Status:** Accepted (2026-12-24)
 
 ## Context
 

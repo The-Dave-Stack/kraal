@@ -1,7 +1,7 @@
 # ADR 0005: Zero Secrets in `kraal node sync`
 
 - **Date:** 2026-12-21
-- **Status:** Proposed (awaiting owner)
+- **Status:** Accepted (2026-12-24)
 
 ## Context
 
