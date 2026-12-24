@@ -11,7 +11,7 @@
 Kraal and our Cookout fork live as **two separate sibling repositories** under the `The-Dave-Stack` GitHub organization (no Git submodules — see [ADR 0002](docs/decisions/0002-two-sibling-repos-no-submodule.md)):
 
 - **`The-Dave-Stack/kraal`** (this repo): multi-machine node core, `kraal` CLI, placement/scheduler, architecture, ADRs, and optional adapters.
-- **`The-Dave-Stack/cookout`** (sibling MIT fork of `mattpocock/cookout`, not yet created): optional shared human+agent board extended with custom features while staying cleanly synced with upstream releases (see [Cookout Fork Strategy](docs/cookout-fork-strategy.md)).
+- **`The-Dave-Stack/cookout`** (sibling MIT fork of `mattpocock/cookout`): optional shared human+agent board extended with custom features while staying cleanly synced with upstream releases (see [Cookout Fork Strategy](docs/cookout-fork-strategy.md)).
 
 The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.txt).
 
@@ -24,7 +24,7 @@ The tested Cookout version is tracked in [`cookout-compat.txt`](cookout-compat.t
 - [Threat Model (M0 complete)](docs/threat-model.md) — `NodeTransport` & node security controls required before M1.
 - [M0 `herdr` Remote Audit](docs/m0-herdr-remote-audit.md) — verified native multi-machine capabilities in `hc 0.1.23` and `herdr-app 0.1.21`.
 - [Cookout Fork Strategy](docs/cookout-fork-strategy.md) — upstream provenance-based release sync, workflow safety, separate migrations, and SDK-first `PATCHES.md` discipline.
-- [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0007`.
+- [Architecture Decision Records](docs/decisions/) — ADRs `0001`–`0008`.
 - [Reference Notes](docs/references/) — distilled patterns for multi-owner hubs, policy/gates concepts, `herdr-app` + Cookout integration, and structured board action buttons.
 - [Project State](STATE.md) — live milestone status and next actions.
 
