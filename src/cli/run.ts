@@ -1,5 +1,7 @@
 import { createHcRunner } from '../hc/runner.js';
 import type { HcRunner } from '../hc/runner.js';
+import { runNodeChecks } from '../node/checks.js';
+import { exitCodeForReport, formatNodeCheckJson, formatNodeCheckTable } from '../node/format.js';
 import { getPackageVersion } from './version.js';
 
 export interface CliIo {
@@ -72,9 +74,11 @@ const defaultIo: CliIo = {
   },
 };
 
-const defaultNodeCheckHandler: NodeCheckHandler = async (node, _options, { io }) => {
-  io.stderr(`Error: "kraalctl node check" is not yet implemented (target: ${node}).\n`);
-  return 1;
+const defaultNodeCheckHandler: NodeCheckHandler = async (node, options, { hc, io }) => {
+  const report = await runNodeChecks(node, hc);
+  const output = options.json ? formatNodeCheckJson(report) : formatNodeCheckTable(report);
+  io.stdout(output);
+  return exitCodeForReport(report);
 };
 
 function isHelpFlag(arg: string): boolean {

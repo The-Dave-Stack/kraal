@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { runCli } from '../src/cli/run.js';
 import type { CliIo, NodeCheckHandler } from '../src/cli/run.js';
 import { getPackageVersion } from '../src/cli/version.js';
-import type { HcRunner } from '../src/hc/runner.js';
+import type { HcExecResult, HcRunner } from '../src/hc/runner.js';
+import type { NodeCheckReport } from '../src/node/check-types.js';
 
 function createCapturedIo(): { io: CliIo; stdout: () => string; stderr: () => string } {
   let out = '';
@@ -27,6 +28,10 @@ function createDummyHc(): HcRunner {
     machineLs: vi.fn(),
     execOnNode: vi.fn(),
   };
+}
+
+function okExec(stdout: string, durationMs = 20): HcExecResult {
+  return { stdout, stderr: '', exitCode: 0, durationMs };
 }
 
 describe('runCli', () => {
@@ -82,14 +87,46 @@ describe('runCli', () => {
     expect(capture.stderr()).toBe('');
   });
 
-  it('returns non-zero stub error when node check is invoked without a custom handler', async () => {
+  it('runs default node check handler and emits JSON + exit 1 when node is unreachable', async () => {
     const capture = createCapturedIo();
-    const code = await runCli(['node', 'check', 'node-1'], { io: capture.io });
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () => okExec(JSON.stringify({ machines: [] }))),
+      execOnNode: vi.fn(),
+    };
+
+    const code = await runCli(['node', 'check', 'node-1', '--json'], {
+      io: capture.io,
+      hc,
+    });
 
     expect(code).toBe(1);
-    expect(capture.stdout()).toBe('');
-    expect(capture.stderr()).toContain('not yet implemented');
-    expect(capture.stderr()).toContain('node-1');
+    expect(capture.stderr()).toBe('');
+    const report = JSON.parse(capture.stdout()) as NodeCheckReport;
+    expect(report.node).toBe('node-1');
+    expect(report.overallStatus).toBe('fail');
+    expect(report.checks).toHaveLength(7);
+    expect(report.checks[0]?.id).toBe('transport');
+    expect(report.checks[0]?.status).toBe('fail');
+    expect(hc.execOnNode).not.toHaveBeenCalled();
+  });
+
+  it('runs default node check handler and emits human table + exit 1 on failure', async () => {
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () => okExec(JSON.stringify({ machines: [] }))),
+      execOnNode: vi.fn(),
+    };
+
+    const code = await runCli(['node', 'check', 'node-1'], {
+      io: capture.io,
+      hc,
+    });
+
+    expect(code).toBe(1);
+    expect(capture.stderr()).toBe('');
+    expect(capture.stdout()).toContain('Node check: node-1');
+    expect(capture.stdout()).toContain('FAIL');
+    expect(capture.stdout()).toContain('Overall: FAIL');
   });
 
   it('delegates node check <node> [--json] to injected nodeCheckHandler', async () => {
