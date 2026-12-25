@@ -3,8 +3,15 @@ import { Command, CommanderError, Option } from 'commander';
 import { createHcRunner } from '../hc/runner.js';
 import { runNodeChecks } from '../node/checks.js';
 import { exitCodeForReport, formatNodeCheckJson, formatNodeCheckTable } from '../node/format.js';
+import { getNodesStatus } from '../node/status.js';
+import {
+  exitCodeForNodesStatus,
+  formatNodesStatusJson,
+  formatNodesStatusTable,
+} from '../node/status-format.js';
+import { DEFAULT_PER_NODE_TIMEOUT_MS } from '../node/status-types.js';
 import { registerNodeCommand } from './commands/node.js';
-import type { CliDeps, CliIo, CliRuntime, NodeCheckHandler } from './types.js';
+import type { CliDeps, CliIo, CliRuntime, NodeCheckHandler, NodeStatusHandler } from './types.js';
 import { getPackageVersion } from './version.js';
 
 export type {
@@ -14,6 +21,9 @@ export type {
   NodeCheckContext,
   NodeCheckHandler,
   NodeCheckOptions,
+  NodeStatusContext,
+  NodeStatusHandler,
+  NodeStatusOptions,
 } from './types.js';
 
 const defaultIo: CliIo = {
@@ -30,6 +40,25 @@ const defaultNodeCheckHandler: NodeCheckHandler = async (node, options, { hc, io
   const output = options.json ? formatNodeCheckJson(report) : formatNodeCheckTable(report);
   io.stdout(output);
   return exitCodeForReport(report);
+};
+
+const defaultNodeStatusHandler: NodeStatusHandler = async (options, { hc, io }) => {
+  const result = await getNodesStatus(hc, {
+    ...(options.timeoutMs !== undefined
+      ? {
+          totalTimeoutMs: options.timeoutMs,
+          perNodeTimeoutMs: Math.min(DEFAULT_PER_NODE_TIMEOUT_MS, options.timeoutMs),
+        }
+      : {}),
+  });
+  if (options.json) {
+    io.stdout(formatNodesStatusJson(result));
+  } else if (result.ok) {
+    io.stdout(formatNodesStatusTable(result));
+  } else {
+    io.stderr(formatNodesStatusTable(result));
+  }
+  return exitCodeForNodesStatus(result);
 };
 
 function configureCommandTree(command: Command, io: CliIo): void {
@@ -59,7 +88,10 @@ export function createCliProgram(runtime: CliRuntime): Command {
     .helpOption('-h, --help', 'Show this help message')
     .addHelpCommand(false)
     .allowExcessArguments(false)
-    .addHelpText('after', '\nExamples:\n  kraalctl node check <node> [--json]\n')
+    .addHelpText(
+      'after',
+      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n',
+    )
     .on('option:V', () => {
       runtime.io.stdout(`${runtime.version}\n`);
       throw new CommanderError(0, 'commander.version', runtime.version);
@@ -76,6 +108,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
   const version = deps.version ?? getPackageVersion();
   const hc = deps.hc ?? createHcRunner();
   const nodeCheckHandler = deps.nodeCheckHandler ?? defaultNodeCheckHandler;
+  const nodeStatusHandler = deps.nodeStatusHandler ?? defaultNodeStatusHandler;
 
   let exitCode = 0;
   const runtime: CliRuntime = {
@@ -83,6 +116,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     version,
     hc,
     nodeCheckHandler,
+    nodeStatusHandler,
     setExitCode: (code: number) => {
       exitCode = code;
     },

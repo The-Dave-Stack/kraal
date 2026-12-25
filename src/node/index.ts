@@ -13,3 +13,25 @@ export type {
 export { computeOverallStatus, runNodeChecks } from './checks.js';
 export type { RunNodeChecksOptions } from './checks.js';
 export { exitCodeForReport, formatNodeCheckJson, formatNodeCheckTable } from './format.js';
+export {
+  DEFAULT_PER_NODE_TIMEOUT_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  NODE_STATUS_ERROR_CODES,
+  NODE_STATUS_SCHEMA_VERSION,
+} from './status-types.js';
+export type {
+  GetNodesStatusOptions,
+  NodeStatus,
+  NodeStatusEntry,
+  NodeStatusErrorCode,
+  NodesStatusError,
+  NodesStatusErrorDetail,
+  NodesStatusReport,
+  NodesStatusResult,
+} from './status-types.js';
+export { getNodesStatus } from './status.js';
+export {
+  exitCodeForNodesStatus,
+  formatNodesStatusJson,
+  formatNodesStatusTable,
+} from './status-format.js';

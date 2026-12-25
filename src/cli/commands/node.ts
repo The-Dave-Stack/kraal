@@ -2,6 +2,7 @@ import type { Command } from 'commander';
 
 import type { CliRuntime } from '../types.js';
 import { registerNodeCheckCommand } from './node-check.js';
+import { registerNodeStatusCommand } from './node-status.js';
 
 export function registerNodeCommand(program: Command, runtime: CliRuntime): Command {
   const nodeCommand = program
@@ -9,7 +10,10 @@ export function registerNodeCommand(program: Command, runtime: CliRuntime): Comm
     .description('Inspect and diagnose Kraal nodes')
     .usage('<subcommand> [options]')
     .allowExcessArguments(true)
-    .addHelpText('after', '\nExamples:\n  kraalctl node check <node> [--json]\n')
+    .addHelpText(
+      'after',
+      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n',
+    )
     .action((_options: unknown, command: Command) => {
       const unknownSub = command.args[0];
       if (unknownSub) {
@@ -22,6 +26,7 @@ export function registerNodeCommand(program: Command, runtime: CliRuntime): Comm
     });
 
   registerNodeCheckCommand(nodeCommand, runtime);
+  registerNodeStatusCommand(nodeCommand, runtime);
 
   return nodeCommand;
 }
