@@ -6,7 +6,7 @@ export type {
   ParseMachineListResult,
   ParseMachineListSuccess,
 } from './protocol.js';
-export { computeRemoteTimeoutSecs, createHcRunner } from './runner.js';
+export { assertValidNodeName, computeRemoteTimeoutSecs, createHcRunner } from './runner.js';
 export type {
   CreateHcRunnerOptions,
   ExecFileFn,

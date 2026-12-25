@@ -1,9 +1,10 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { computeRemoteTimeoutSecs, createHcRunner } from '../src/hc/runner.js';
+import { assertValidNodeName as assertValidNodeNameFromIndex } from '../src/hc/index.js';
+import { assertValidNodeName, computeRemoteTimeoutSecs, createHcRunner } from '../src/hc/runner.js';
 import type { ExecFileFn } from '../src/hc/runner.js';
 
 describe('computeRemoteTimeoutSecs', () => {
@@ -29,6 +30,9 @@ describe('createHcRunner', () => {
 
     // Executable Node script simulating `hc` behaviors for real execFile tests.
     const script = `#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+
 const args = process.argv.slice(2);
 const mode = args[args.length - 1];
 
@@ -43,6 +47,29 @@ if (mode === '--mode-sleep') {
     process.stdout.write('too-late');
     process.exit(0);
   }, 5000);
+} else if (mode === '--mode-ignore-sigterm') {
+  const pidFile = args[args.length - 2];
+  writeFileSync(pidFile, String(process.pid), 'utf8');
+  process.on('SIGTERM', () => {
+    // Deliberately ignore SIGTERM to test SIGKILL escalation.
+  });
+  setTimeout(() => {
+    process.stdout.write('survived-sigterm');
+    process.exit(0);
+  }, 10000);
+} else if (mode === '--mode-spawn-grandchild') {
+  const pidFile = args[args.length - 2];
+  const grandchild = spawn(
+    process.execPath,
+    ['-e', 'process.on("SIGTERM", () => {}); setTimeout(() => process.exit(0), 10000);'],
+    { stdio: 'ignore' },
+  );
+  writeFileSync(pidFile, JSON.stringify({ child: process.pid, grandchild: grandchild.pid }), 'utf8');
+  process.on('SIGTERM', () => {});
+  setTimeout(() => process.exit(0), 10000);
+} else if (mode === '--mode-flood') {
+  process.stdout.write('x'.repeat(2048));
+  process.exit(0);
 } else {
   process.stdout.write(JSON.stringify(args));
   process.exit(0);
@@ -117,7 +144,7 @@ if (mode === '--mode-sleep') {
       },
       {
         args: ['exec', '--on', 'node-1', '--timeout', '600', '--', 'true'],
-        timeout: 900_000,
+        timeout: 600_000,
       },
       {
         args: ['exec', '--on', 'node-1', '--timeout', '1', '--', 'true'],
@@ -263,5 +290,123 @@ if (mode === '--mode-sleep') {
 
     expect(mockExecFile).toHaveBeenCalledTimes(1);
     expect(mockExecFile.mock.calls[0]?.[0]).toBe('hc');
+  });
+
+  it('exports canonical assertValidNodeName from both runner and hc barrel', () => {
+    expect(assertValidNodeNameFromIndex).toBe(assertValidNodeName);
+    expect(() => assertValidNodeName('node-1')).not.toThrow();
+    expect(() => assertValidNodeName('bad node')).toThrow(/Invalid node name/);
+    expect(() => assertValidNodeName('-flag')).toThrow(/Invalid node name/);
+  });
+
+  it('clamps finite local timeoutMs > 600_000 in machineLs as well as execOnNode', async () => {
+    const timeouts: Array<number | undefined> = [];
+    const mockExecFile: ExecFileFn = (_file, _args, options, callback) => {
+      timeouts.push(options.timeout);
+      callback(null, '{"machines":[]}', '');
+    };
+    const runner = createHcRunner({ execFileImpl: mockExecFile });
+
+    await runner.machineLs({ timeoutMs: 900_000 });
+    await runner.execOnNode('node-1', ['true'], { timeoutMs: 1_200_000 });
+
+    expect(timeouts).toEqual([600_000, 600_000]);
+  });
+
+  it('force-kills a SIGTERM-ignoring child with SIGKILL within timeout budget and leaves zero orphans', async () => {
+    const pidFile = join(tempDir, 'sigterm-child.pid');
+    const runner = createHcRunner({ binary: fakeHcPath });
+
+    const res = await runner.execOnNode('node-1', [pidFile, '--mode-ignore-sigterm'], {
+      timeoutMs: 200,
+    });
+
+    expect(res.timedOut).toBe(true);
+    expect(res.exitCode).toBe(124);
+    expect(res.durationMs).toBeLessThan(1_500);
+    expect(existsSync(pidFile)).toBe(true);
+
+    const childPid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
+    expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
+
+    let alive = true;
+    try {
+      process.kill(childPid, 0);
+    } catch (err) {
+      alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
+    }
+    expect(alive).toBe(false);
+  });
+
+  it('tears down the entire process group including SIGTERM-ignoring grandchildren on timeout', async () => {
+    const pidFile = join(tempDir, 'grandchild.json');
+    const runner = createHcRunner({ binary: fakeHcPath });
+
+    const res = await runner.execOnNode('node-1', [pidFile, '--mode-spawn-grandchild'], {
+      timeoutMs: 250,
+    });
+
+    expect(res.timedOut).toBe(true);
+    expect(res.exitCode).toBe(124);
+    expect(res.durationMs).toBeLessThan(1_500);
+    expect(existsSync(pidFile)).toBe(true);
+
+    const pids = JSON.parse(readFileSync(pidFile, 'utf8')) as {
+      child: number;
+      grandchild: number;
+    };
+    for (const pid of [pids.child, pids.grandchild]) {
+      expect(Number.isInteger(pid) && pid > 0).toBe(true);
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+      } catch (err) {
+        alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
+      }
+      expect(alive).toBe(false);
+    }
+  });
+
+  it('force-kills a SIGTERM-ignoring child on AbortSignal without leaving orphans', async () => {
+    const pidFile = join(tempDir, 'abort-sigterm.pid');
+    const runner = createHcRunner({ binary: fakeHcPath });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('global budget expired')), 100);
+
+    try {
+      const res = await runner.execOnNode('node-1', [pidFile, '--mode-ignore-sigterm'], {
+        timeoutMs: 10_000,
+        signal: controller.signal,
+      });
+
+      expect(res.aborted).toBe(true);
+      expect(res.timedOut).toBe(true);
+      expect(res.exitCode).toBe(124);
+      expect(res.durationMs).toBeLessThan(1_500);
+
+      if (existsSync(pidFile)) {
+        const childPid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
+        let alive = true;
+        try {
+          process.kill(childPid, 0);
+        } catch (err) {
+          alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
+        }
+        expect(alive).toBe(false);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  it('enforces maxBufferBytes in real spawn mode without misclassifying as timedOut', async () => {
+    const runner = createHcRunner({ binary: fakeHcPath, maxBufferBytes: 256 });
+
+    const res = await runner.execOnNode('node-1', ['--mode-flood']);
+
+    expect(res.timedOut).toBeUndefined();
+    expect(res.aborted).toBeUndefined();
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain('maxBuffer');
   });
 });
