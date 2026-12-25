@@ -480,9 +480,13 @@ describe('SIGTERM-ignoring shell probe, HC_VERSION missing, resolved machine.nam
 
   it('kills a SIGTERM-ignoring shell with timeout -k 1 and reports exit code 137', () => {
     const start = Date.now();
-    const res = spawnSync('sh', ['-c', 'timeout -k 0.2s 0.2s sh -c \'trap "" TERM; sleep 5\''], {
-      encoding: 'utf8',
-    });
+    const res = spawnSync(
+      'sh',
+      ['-c', 'timeout -k 0.2s 0.2s sh -c \'trap "" TERM; exec sleep 5\''],
+      {
+        stdio: 'ignore',
+      },
+    );
     const elapsed = Date.now() - start;
 
     expect(res.status).toBe(137);
