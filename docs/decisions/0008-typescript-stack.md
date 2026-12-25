@@ -9,7 +9,7 @@ Kraal will grow from M1's manual provisioning into a CLI (`kraal host prepare`, 
 
 ## Decision
 
-Standardize the **Kraal CLI and the Kraal codebase on TypeScript** (running on Node.js 24+ and managed with `pnpm`):
+Standardize the **Kraal CLI and the Kraal codebase on TypeScript** (running on Node.js 26 LTS (`26+`), matching the verified `26.15.x` LTS runtime on operator and node machines, and managed with `pnpm`):
 - **Operator-side execution:** The `kraal` CLI runs on the operator's local machine (where Node/TypeScript is already available) and orchestrates remote hosts and nodes over SSH.
 - **Minimal remote bootstrap:** Freshly provisioned Linux hosts or VMs do not have Node installed initially; only a minimal, auditable POSIX shell bootstrap runs on the remote target to install base prerequisites (e.g., `mise` / `node`), while all orchestration logic, checks, and state handling live in TypeScript.
 - **Monorepo tooling:** Keep a lightweight `pnpm` workspace initially; re-evaluate adding Nx once multiple apps/packages exist (consistent with ADR `0002` and `STATE.md`).
@@ -17,5 +17,5 @@ Standardize the **Kraal CLI and the Kraal codebase on TypeScript** (running on N
 ## Consequences
 
 - Single language (`TypeScript`) across Kraal and the sibling Cookout fork, making code sharing (SDK clients, types, schemas) straightforward.
-- Requires Node.js 24+ on the operator's workstation (already part of the standard node toolchain).
+- Requires Node.js 26 LTS (`26+`, verified on `26.15.x`) on the operator's workstation and node machines (already part of the standard node toolchain).
 - Keeps remote target dependencies minimal during initial bootstrap.
