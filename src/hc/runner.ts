@@ -29,13 +29,30 @@ export type ExecFileFn = (
 export interface CreateHcRunnerOptions {
   binary?: string;
   defaultTimeoutMs?: number;
+  localTimeoutGraceMs?: number;
   maxBufferBytes?: number;
   execFileImpl?: ExecFileFn;
 }
 
 const DEFAULT_BINARY = 'hc';
 const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_LOCAL_TIMEOUT_GRACE_MS = 2_000;
 const DEFAULT_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const MIN_REMOTE_TIMEOUT_SECS = 1;
+const MAX_REMOTE_TIMEOUT_SECS = 600;
+
+function computeRemoteTimeoutSecs(timeoutMs: number): number {
+  const secs = Math.ceil(timeoutMs / 1000);
+  return Math.min(MAX_REMOTE_TIMEOUT_SECS, Math.max(MIN_REMOTE_TIMEOUT_SECS, secs));
+}
+
+function assertValidNodeName(node: string): void {
+  if (node.length === 0 || node.trim() !== node || /\s/.test(node) || node.startsWith('-')) {
+    throw new Error(
+      `Invalid node name "${node}": must be non-empty, contain no whitespace, and not start with "-".`,
+    );
+  }
+}
 
 function runExecFile(
   execFileImpl: ExecFileFn,
@@ -67,9 +84,11 @@ function runExecFile(
         return;
       }
 
+      const isMaxBuffer = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
       const isTimedOut =
-        error.code === 'ETIMEDOUT' ||
-        Boolean(error.killed && (error.signal === 'SIGTERM' || error.signal === 'SIGKILL'));
+        !isMaxBuffer &&
+        (error.code === 'ETIMEDOUT' ||
+          Boolean(error.killed && (error.signal === 'SIGTERM' || error.signal === 'SIGKILL')));
 
       let exitCode: number;
       if (isTimedOut) {
@@ -108,6 +127,7 @@ function runExecFile(
 export function createHcRunner(options: CreateHcRunnerOptions = {}): HcRunner {
   const binary = options.binary ?? DEFAULT_BINARY;
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const localTimeoutGraceMs = options.localTimeoutGraceMs ?? DEFAULT_LOCAL_TIMEOUT_GRACE_MS;
   const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
   const execFileImpl: ExecFileFn = options.execFileImpl ?? execFile;
 
@@ -128,12 +148,15 @@ export function createHcRunner(options: CreateHcRunnerOptions = {}): HcRunner {
       args: readonly string[],
       execOptions?: HcExecOptions,
     ): Promise<HcExecResult> {
-      const timeoutMs = execOptions?.timeoutMs ?? defaultTimeoutMs;
+      assertValidNodeName(node);
+      const requestedTimeoutMs = execOptions?.timeoutMs ?? defaultTimeoutMs;
+      const remoteTimeoutSecs = computeRemoteTimeoutSecs(requestedTimeoutMs);
+      const localTimeoutMs = requestedTimeoutMs + localTimeoutGraceMs;
       return runExecFile(
         execFileImpl,
         binary,
-        ['exec', '--on', node, '--', ...args],
-        timeoutMs,
+        ['exec', '--on', node, '--timeout', String(remoteTimeoutSecs), '--', ...args],
+        localTimeoutMs,
         maxBufferBytes,
       );
     },
