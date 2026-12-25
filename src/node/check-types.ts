@@ -1,6 +1,18 @@
+import type { CheckReasonCode } from './reason-codes.js';
+
+export { CHECK_REASON_CODES, NODE_STATUS_REASON_CODES } from './reason-codes.js';
+export type {
+  CheckReasonCode,
+  KnownCheckReasonCode,
+  KnownNodeStatusReasonCode,
+  NodeStatusReasonCode,
+} from './reason-codes.js';
+
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'info';
 
 export type OverallCheckStatus = 'pass' | 'warn' | 'fail';
+
+export type CheckValue = Record<string, unknown> | string | number | boolean | null;
 
 export interface CheckResult {
   id: string;
@@ -9,6 +21,8 @@ export interface CheckResult {
   summary: string;
   details?: string[];
   durationMs: number;
+  reasonCode?: CheckReasonCode;
+  value?: CheckValue;
 }
 
 export interface NodeCheckReport {

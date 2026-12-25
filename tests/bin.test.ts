@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { accessSync, constants, existsSync, readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 
@@ -12,10 +12,39 @@ interface PackageJson {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8')) as PackageJson;
 
+function newestMtimeMs(targetPath: string): number {
+  const stat = statSync(targetPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+
+  let newest = stat.mtimeMs;
+  for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
+    const childMtime = newestMtimeMs(join(targetPath, entry.name));
+    if (childMtime > newest) {
+      newest = childMtime;
+    }
+  }
+  return newest;
+}
+
+function isDistMissingOrStale(entryPath: string): boolean {
+  if (!existsSync(entryPath)) {
+    return true;
+  }
+
+  const distMtime = statSync(entryPath).mtimeMs;
+  const latestSrcMtime = Math.max(
+    newestMtimeMs(resolve(repoRoot, 'src')),
+    statSync(resolve(repoRoot, 'package.json')).mtimeMs,
+  );
+  return distMtime < latestSrcMtime;
+}
+
 describe('compiled CLI bin entrypoints (kraalctl and krl)', () => {
   beforeAll(() => {
     const entryPath = resolve(repoRoot, pkg.bin['kraalctl'] ?? '');
-    if (!existsSync(entryPath)) {
+    if (isDistMissingOrStale(entryPath)) {
       execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: 'pipe' });
     }
   });
