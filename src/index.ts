@@ -1,34 +1,88 @@
-export { runCli } from './cli/run.js';
+export { createCliProgram, runCli } from './cli/run.js';
 export type {
   CliDeps,
   CliIo,
+  CliRuntime,
+  McpContext,
+  McpHandler,
   NodeCheckContext,
   NodeCheckHandler,
   NodeCheckOptions,
+  NodeStatusContext,
+  NodeStatusHandler,
+  NodeStatusOptions,
 } from './cli/run.js';
 export { getPackageVersion } from './cli/version.js';
-export { detectHcError, parseMachineList } from './hc/protocol.js';
-export type {
-  HcMachine,
-  HcProtocolError,
-  ParseMachineListFailure,
-  ParseMachineListResult,
-  ParseMachineListSuccess,
-} from './hc/protocol.js';
-export { createHcRunner } from './hc/runner.js';
+export {
+  assertValidNodeName,
+  computeRemoteTimeoutSecs,
+  createHcRunner,
+  detectHcError,
+  parseMachineList,
+} from './hc/index.js';
 export type {
   CreateHcRunnerOptions,
   ExecFileFn,
   HcExecOptions,
   HcExecResult,
+  HcMachine,
+  HcProtocolError,
   HcRunner,
-} from './hc/runner.js';
+  ParseMachineListFailure,
+  ParseMachineListResult,
+  ParseMachineListSuccess,
+} from './hc/index.js';
+export {
+  DEFAULT_MCP_SERVER_VERSION,
+  MAX_MCP_TIMEOUT_MS,
+  MCP_SERVER_NAME,
+  MCP_TOOL_NAMES,
+  MIN_MCP_TIMEOUT_MS,
+  createKraalMcpServer,
+  nodeCheckInputSchema,
+  nodeNameInputSchema,
+  nodeStatusInputSchema,
+  startKraalMcpStdioServer,
+} from './mcp/index.js';
 export type {
+  CreateKraalMcpServerOptions,
+  KraalMcpStdioHandle,
+  StartKraalMcpStdioServerOptions,
+} from './mcp/index.js';
+export {
+  CHECK_REASON_CODES,
+  DEFAULT_PER_NODE_TIMEOUT_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  NODE_STATUS_ERROR_CODES,
+  NODE_STATUS_REASON_CODES,
+  NODE_STATUS_SCHEMA_VERSION,
+  computeOverallStatus,
+  exitCodeForNodesStatus,
+  exitCodeForReport,
+  formatNodeCheckJson,
+  formatNodeCheckTable,
+  formatNodesStatusJson,
+  formatNodesStatusTable,
+  getNodesStatus,
+  runNodeChecks,
+} from './node/index.js';
+export type {
+  CheckReasonCode,
   CheckResult,
   CheckStatus,
+  CheckValue,
+  GetNodesStatusOptions,
+  KnownCheckReasonCode,
+  KnownNodeStatusReasonCode,
   NodeCheckReport,
+  NodeStatus,
+  NodeStatusEntry,
+  NodeStatusErrorCode,
+  NodeStatusReasonCode,
+  NodesStatusError,
+  NodesStatusErrorDetail,
+  NodesStatusReport,
+  NodesStatusResult,
   OverallCheckStatus,
-} from './node/check-types.js';
-export { computeOverallStatus, runNodeChecks } from './node/checks.js';
-export type { RunNodeChecksOptions } from './node/checks.js';
-export { exitCodeForReport, formatNodeCheckJson, formatNodeCheckTable } from './node/format.js';
+  RunNodeChecksOptions,
+} from './node/index.js';
