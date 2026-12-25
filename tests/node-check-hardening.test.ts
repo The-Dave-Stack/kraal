@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { HcExecOptions, HcExecResult, HcRunner } from '../src/hc/runner.js';
@@ -8,6 +11,7 @@ import { classifyGhAuth } from '../src/node/checks/operator-auth.js';
 import {
   BINARIES_LAUNCHERS_SCRIPT,
   HC_INTERNAL_SCRIPT,
+  OPERATOR_AUTH_SCRIPT,
   SHELL_NETWORK_SCRIPT,
 } from '../src/node/checks/probes.js';
 import { normalizeHomePath, parseKeyValues } from '../src/node/checks/utils.js';
@@ -545,5 +549,91 @@ describe('SIGTERM-ignoring shell probe, HC_VERSION missing, resolved machine.nam
     for (const call of execMock.mock.calls) {
       expect(call[2]?.signal).toBe(controller.signal);
     }
+  });
+});
+
+describe('OPERATOR_AUTH_SCRIPT harness auth classification regressions', () => {
+  function runOperatorAuthProbe(stubs: Record<string, string>, createCredFiles = false) {
+    const tempDir = mkdtempSync(join(tmpdir(), 'kraal-op-auth-'));
+    const binDir = join(tempDir, 'bin');
+    const homeDir = join(tempDir, 'home');
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(homeDir, { recursive: true });
+
+    try {
+      for (const [name, body] of Object.entries(stubs)) {
+        const scriptPath = join(binDir, name);
+        writeFileSync(scriptPath, `#!/bin/sh\n${body}\n`, { encoding: 'utf8', mode: 0o755 });
+        chmodSync(scriptPath, 0o755);
+      }
+
+      if (createCredFiles) {
+        mkdirSync(join(homeDir, '.claude'), { recursive: true });
+        mkdirSync(join(homeDir, '.codex'), { recursive: true });
+        writeFileSync(join(homeDir, '.claude', '.credentials.json'), '{"token":"stale"}\n');
+        writeFileSync(join(homeDir, '.codex', 'auth.json'), '{"token":"stale"}\n');
+      }
+
+      const res = spawnSync('sh', ['-c', OPERATOR_AUTH_SCRIPT], {
+        encoding: 'utf8',
+        env: {
+          PATH: `${binDir}:/usr/bin:/bin`,
+          HOME: homeDir,
+        },
+      });
+      expect(res.status).toBe(0);
+      return parseKeyValues(res.stdout, [['GH_STATUS_BEGIN', 'GH_STATUS_END']]);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  it('classifies rc=0 negative phrases and {"loggedIn": false, "autoUpdates": true} as unauthenticated', () => {
+    const kv = runOperatorAuthProbe({
+      claude: 'printf \'{"loggedIn": false, "autoUpdates": true}\\n\'; exit 0',
+      codex: 'printf "unauthenticated\\n"; exit 0',
+      agy: 'printf "Not signed in\\n"; exit 0',
+    });
+
+    expect(kv.get('HARNESS_AUTH_claude')).toBe('unauthenticated');
+    expect(kv.get('HARNESS_AUTH_codex')).toBe('unauthenticated');
+    expect(kv.get('HARNESS_AUTH_agy')).toBe('unauthenticated');
+
+    const kvNotLoggedIn = runOperatorAuthProbe({
+      claude: 'printf "Not logged in\\n"; exit 0',
+      codex: 'printf "Not logged in\\n"; exit 0',
+      agy: 'printf "Not logged in\\n"; exit 0',
+    });
+
+    expect(kvNotLoggedIn.get('HARNESS_AUTH_claude')).toBe('unauthenticated');
+    expect(kvNotLoggedIn.get('HARNESS_AUTH_codex')).toBe('unauthenticated');
+    expect(kvNotLoggedIn.get('HARNESS_AUTH_agy')).toBe('unauthenticated');
+  });
+
+  it('reports unknown (never authenticated) when CLI verification is inconclusive even if credential files exist', () => {
+    const kv = runOperatorAuthProbe(
+      {
+        claude: 'printf "usage: claude [options]\\n"; exit 1',
+        codex: 'printf "unknown subcommand\\n"; exit 2',
+        agy: 'printf "status unavailable\\n"; exit 1',
+      },
+      true,
+    );
+
+    expect(kv.get('HARNESS_AUTH_claude')).toBe('unknown');
+    expect(kv.get('HARNESS_AUTH_codex')).toBe('unknown');
+    expect(kv.get('HARNESS_AUTH_agy')).toBe('unknown');
+  });
+
+  it('reports authenticated only when CLI exits 0 with positive verified output', () => {
+    const kv = runOperatorAuthProbe({
+      claude: 'printf \'{"loggedIn": true}\\n\'; exit 0',
+      codex: 'printf "Logged in as dev-bot\\n"; exit 0',
+      agy: 'printf "Signed in\\n"; exit 0',
+    });
+
+    expect(kv.get('HARNESS_AUTH_claude')).toBe('authenticated');
+    expect(kv.get('HARNESS_AUTH_codex')).toBe('authenticated');
+    expect(kv.get('HARNESS_AUTH_agy')).toBe('authenticated');
   });
 });
