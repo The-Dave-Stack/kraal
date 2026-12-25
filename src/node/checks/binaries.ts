@@ -73,7 +73,8 @@ export async function checkBinariesLaunchers(
     (bin) => kv.get(`BIN_${bin}`) === 'ok' || (kv.get(`IBIN_${bin}`)?.trim().length ?? 0) > 0,
   );
   const missingLaunchers = LAUNCHER_NAMES.filter((fn) => kv.get(`LAUNCHER_${fn}`) !== 'ok');
-  const shellBin = kv.get('SHELL_BIN') ?? '/bin/sh';
+  const rawShellBin = kv.get('SHELL_BIN')?.trim();
+  const shellBin = rawShellBin ? normalizeHomePath(rawShellBin, homeDir) : '/bin/sh';
   const launcherProbeRc = kv.get('LAUNCHER_PROBE_RC');
   const launcherProbeTimedOut = isTimeoutExitCode(launcherProbeRc);
 

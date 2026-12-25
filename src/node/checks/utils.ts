@@ -2,6 +2,7 @@ import { detectHcError } from '../../hc/protocol.js';
 import type { HcExecResult } from '../../hc/runner.js';
 import type { CheckReasonCode, CheckResult, CheckValue } from '../check-types.js';
 import { CHECK_REASON_CODES } from '../reason-codes.js';
+import { sanitizeToken } from '../sanitize.js';
 
 export interface BuildResultOptions {
   details?: string[];
@@ -37,29 +38,41 @@ export function describeExecFailure(res: HcExecResult): {
 } {
   const hcErr = detectHcError(res);
   if (hcErr) {
+    const safeKind = sanitizeToken(hcErr.kind) ?? 'unknown_error';
     return {
-      summary: `hc exec error (${hcErr.kind})`,
-      details: [hcErr.message],
+      summary: `hc exec error (${safeKind})`,
+      details: [],
       reasonCode: CHECK_REASON_CODES.HC_EXEC_ERROR,
     };
   }
   if (res.timedOut) {
     return {
       summary: `Remote probe timed out after ${res.durationMs}ms`,
-      details: res.stderr.trim() ? [res.stderr.trim()] : [],
+      details: [],
       reasonCode: CHECK_REASON_CODES.PROBE_TIMEOUT,
     };
   }
-  const detail = res.stderr.trim() || res.stdout.trim();
+  if (res.aborted) {
+    return {
+      summary: 'Remote probe was aborted',
+      details: [],
+      reasonCode: CHECK_REASON_CODES.PROBE_TIMEOUT,
+    };
+  }
   return {
     summary: `Remote probe exited with code ${res.exitCode}`,
-    details: detail ? [detail] : [],
+    details: [],
     reasonCode: CHECK_REASON_CODES.PROBE_FAILED,
   };
 }
 
 export function hasExecFailed(res: HcExecResult): boolean {
-  return res.exitCode !== 0 || Boolean(res.timedOut) || detectHcError(res) !== null;
+  return (
+    res.exitCode !== 0 ||
+    Boolean(res.timedOut) ||
+    Boolean(res.aborted) ||
+    detectHcError(res) !== null
+  );
 }
 
 export function redactSecrets(text: string): string {
@@ -67,7 +80,22 @@ export function redactSecrets(text: string): string {
     .replace(/\bgh[pousr]_[A-Za-z0-9_]+\b/g, '[REDACTED_TOKEN]')
     .replace(/\bgithub_pat_[A-Za-z0-9_]+\b/g, '[REDACTED_TOKEN]')
     .replace(/\bsk-[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_TOKEN]')
-    .replace(/\bBearer\s+[A-Za-z0-9._-]+\b/gi, 'Bearer [REDACTED_TOKEN]');
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+\b/gi, 'Bearer [REDACTED_TOKEN]')
+    .replace(/\bssh(?:\s+(?:-[A-Za-z0-9]+(?:\s+\S+)?|[^\s@]+@[^\s]+))+/g, '[REDACTED_SSH]')
+    .replace(/(?:~|\/[^\s'",;)}\]]*)\/\.ssh\/[^\s'",;)}\]]+/g, '[REDACTED_KEY_PATH]')
+    .replace(/\/(?:home|Users)\/[^/\s'",;)}\]]+(?=\/|\b)/g, '~')
+    .replace(
+      /\b[A-Za-z0-9._-]+@(?:[A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(?::\d+)?\b/g,
+      '[REDACTED_HOST]',
+    )
+    .replace(
+      /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?::\d{1,5})?\b/g,
+      '[REDACTED_IP]',
+    )
+    .replace(
+      /(?:\[(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}\](?::\d{1,5})?|(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?|:(?::[0-9a-fA-F]{1,4}){1,7})(?:%[A-Za-z0-9._-]+)?/g,
+      '[REDACTED_IP]',
+    );
 }
 
 /**
