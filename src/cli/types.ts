@@ -35,12 +35,20 @@ export type NodeStatusHandler = (
   context: NodeStatusContext,
 ) => Promise<number>;
 
+export interface McpContext {
+  hc: HcRunner;
+  version: string;
+}
+
+export type McpHandler = (context: McpContext) => Promise<number>;
+
 export interface CliDeps {
   io?: CliIo;
   version?: string;
   hc?: HcRunner;
   nodeCheckHandler?: NodeCheckHandler;
   nodeStatusHandler?: NodeStatusHandler;
+  mcpHandler?: McpHandler;
 }
 
 export interface CliRuntime {
@@ -49,5 +57,6 @@ export interface CliRuntime {
   hc: HcRunner;
   nodeCheckHandler: NodeCheckHandler;
   nodeStatusHandler: NodeStatusHandler;
+  mcpHandler: McpHandler;
   setExitCode: (code: number) => void;
 }

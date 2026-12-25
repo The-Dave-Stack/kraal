@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run.js';
-import type { CliIo, NodeCheckHandler, NodeStatusHandler } from '../src/cli/run.js';
+import type { CliIo, McpHandler, NodeCheckHandler, NodeStatusHandler } from '../src/cli/run.js';
 import { getPackageVersion } from '../src/cli/version.js';
 import type { HcExecResult, HcRunner } from '../src/hc/runner.js';
 import type { NodeCheckReport } from '../src/node/check-types.js';
@@ -276,6 +276,41 @@ describe('runCli', () => {
     expect(capture.stderr()).toBe('');
   });
 
+  it.each([{ argv: ['mcp', '--help'] }, { argv: ['mcp', '-h'] }])(
+    'prints mcp subcommand help and exits 0 for $argv',
+    async ({ argv }) => {
+      const capture = createCapturedIo();
+      const mcpHandler = vi.fn<McpHandler>(async () => 0);
+
+      const code = await runCli(argv, { io: capture.io, mcpHandler });
+
+      expect(code).toBe(0);
+      expect(capture.stdout()).toContain('kraalctl mcp');
+      expect(capture.stdout()).toContain('MCP server');
+      expect(capture.stderr()).toBe('');
+      expect(mcpHandler).not.toHaveBeenCalled();
+    },
+  );
+
+  it('delegates kraalctl mcp to injected mcpHandler without polluting stdout', async () => {
+    const capture = createCapturedIo();
+    const hc = createDummyHc();
+    const mcpHandler = vi.fn<McpHandler>(async () => 0);
+
+    const code = await runCli(['mcp'], {
+      io: capture.io,
+      hc,
+      version: '1.2.3',
+      mcpHandler,
+    });
+
+    expect(code).toBe(0);
+    expect(mcpHandler).toHaveBeenCalledTimes(1);
+    expect(mcpHandler).toHaveBeenCalledWith({ hc, version: '1.2.3' });
+    expect(capture.stdout()).toBe('');
+    expect(capture.stderr()).toBe('');
+  });
+
   it.each([
     { argv: ['unknown'], expectedPattern: /unknown command 'unknown'/i },
     { argv: ['--bogus'], expectedPattern: /unknown option '--bogus'/i },
@@ -298,6 +333,8 @@ describe('runCli', () => {
     { argv: ['node', 'status', '--timeout', 'abc'], expectedPattern: /Invalid --timeout/i },
     { argv: ['node', 'status', '--timeout', '500ms'], expectedPattern: /Invalid --timeout/i },
     { argv: ['node', 'status', '--timeout', '1.5'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['mcp', 'extra'], expectedPattern: /too many arguments/i },
+    { argv: ['mcp', '--bogus'], expectedPattern: /unknown option '--bogus'/i },
   ])(
     'prints clean error to stderr (no stack trace) and exits 2 for invalid argv $argv',
     async ({ argv, expectedPattern }) => {

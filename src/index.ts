@@ -3,6 +3,8 @@ export type {
   CliDeps,
   CliIo,
   CliRuntime,
+  McpContext,
+  McpHandler,
   NodeCheckContext,
   NodeCheckHandler,
   NodeCheckOptions,
@@ -12,6 +14,7 @@ export type {
 } from './cli/run.js';
 export { getPackageVersion } from './cli/version.js';
 export {
+  assertValidNodeName,
   computeRemoteTimeoutSecs,
   createHcRunner,
   detectHcError,
@@ -29,6 +32,23 @@ export type {
   ParseMachineListResult,
   ParseMachineListSuccess,
 } from './hc/index.js';
+export {
+  DEFAULT_MCP_SERVER_VERSION,
+  MAX_MCP_TIMEOUT_MS,
+  MCP_SERVER_NAME,
+  MCP_TOOL_NAMES,
+  MIN_MCP_TIMEOUT_MS,
+  createKraalMcpServer,
+  nodeCheckInputSchema,
+  nodeNameInputSchema,
+  nodeStatusInputSchema,
+  startKraalMcpStdioServer,
+} from './mcp/index.js';
+export type {
+  CreateKraalMcpServerOptions,
+  KraalMcpStdioHandle,
+  StartKraalMcpStdioServerOptions,
+} from './mcp/index.js';
 export {
   CHECK_REASON_CODES,
   DEFAULT_PER_NODE_TIMEOUT_MS,
