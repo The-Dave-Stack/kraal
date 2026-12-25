@@ -2,7 +2,7 @@
 
 > **Status:** Design agreed; GitHub fork not yet created (awaits explicit owner approval).
 
-Cookout (`mattpocock/cookout`) is released under the **MIT license** (since 2026-12-20, commit `f9078b2`; `0.25.0` is the first release after it). To extend Cookout with custom capabilities (improved login UX, collaborative document Canvas with inline comments, collapsible sidebar sections, inline MP4/WebM video playback, etc.) without losing the ability to absorb upstream releases cleanly, we maintain **`The-Dave-Stack/cookout`** as a **sibling repository** to `The-Dave-Stack/kraal` (see [ADR 0002](decisions/0002-two-sibling-repos-no-submodule.md) and [ADR 0003](decisions/0003-cookout-fork-release-sync.md)).
+Cookout (`mattpocock/cookout`) is released under the **MIT license** (since 2026-12-20, commit `f9078b2`; `0.25.0` is the first release after it). To extend Cookout with custom capabilities (improved login UX, collaborative document Canvas with inline comments, collapsible sidebar sections, inline MP4/WebM video playback, etc.) without losing the ability to absorb upstream releases cleanly, we maintain **`The-Dave-Stack/cookout`** as a **sibling repository** to `The-Dave-Stack/kraal-platform` (see [ADR 0002](decisions/0002-two-sibling-repos-no-submodule.md) and [ADR 0003](decisions/0003-cookout-fork-release-sync.md)).
 
 ---
 
