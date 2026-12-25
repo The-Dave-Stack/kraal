@@ -6,6 +6,9 @@ export type {
   NodeCheckContext,
   NodeCheckHandler,
   NodeCheckOptions,
+  NodeStatusContext,
+  NodeStatusHandler,
+  NodeStatusOptions,
 } from './cli/run.js';
 export { getPackageVersion } from './cli/version.js';
 export {
@@ -28,11 +31,19 @@ export type {
 } from './hc/index.js';
 export {
   CHECK_REASON_CODES,
+  DEFAULT_PER_NODE_TIMEOUT_MS,
+  DEFAULT_TOTAL_TIMEOUT_MS,
+  NODE_STATUS_ERROR_CODES,
   NODE_STATUS_REASON_CODES,
+  NODE_STATUS_SCHEMA_VERSION,
   computeOverallStatus,
+  exitCodeForNodesStatus,
   exitCodeForReport,
   formatNodeCheckJson,
   formatNodeCheckTable,
+  formatNodesStatusJson,
+  formatNodesStatusTable,
+  getNodesStatus,
   runNodeChecks,
 } from './node/index.js';
 export type {
@@ -40,10 +51,18 @@ export type {
   CheckResult,
   CheckStatus,
   CheckValue,
+  GetNodesStatusOptions,
   KnownCheckReasonCode,
   KnownNodeStatusReasonCode,
   NodeCheckReport,
+  NodeStatus,
+  NodeStatusEntry,
+  NodeStatusErrorCode,
   NodeStatusReasonCode,
+  NodesStatusError,
+  NodesStatusErrorDetail,
+  NodesStatusReport,
+  NodesStatusResult,
   OverallCheckStatus,
   RunNodeChecksOptions,
 } from './node/index.js';

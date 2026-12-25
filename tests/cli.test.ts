@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run.js';
-import type { CliIo, NodeCheckHandler } from '../src/cli/run.js';
+import type { CliIo, NodeCheckHandler, NodeStatusHandler } from '../src/cli/run.js';
 import { getPackageVersion } from '../src/cli/version.js';
 import type { HcExecResult, HcRunner } from '../src/hc/runner.js';
 import type { NodeCheckReport } from '../src/node/check-types.js';
+import type { NodesStatusResult } from '../src/node/status-types.js';
 
 function createCapturedIo(): { io: CliIo; stdout: () => string; stderr: () => string } {
   let out = '';
@@ -165,6 +166,116 @@ describe('runCli', () => {
     expect(handler).toHaveBeenCalledWith('node-2', { json: true }, { hc, io: capture.io });
   });
 
+  it.each([{ argv: ['node', 'status', '--help'] }, { argv: ['node', 'status', '-h'] }])(
+    'prints node status help and exits 0 for $argv',
+    async ({ argv }) => {
+      const capture = createCapturedIo();
+      const code = await runCli(argv, { io: capture.io });
+
+      expect(code).toBe(0);
+      expect(capture.stdout()).toContain('kraalctl node status [--json] [--timeout <ms>]');
+      expect(capture.stdout()).toContain('--json');
+      expect(capture.stdout()).toContain('--timeout');
+      expect(capture.stderr()).toBe('');
+    },
+  );
+
+  it('runs default node status handler with --json and exits 0 on empty fleet', async () => {
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () => okExec(JSON.stringify({ machines: [] }))),
+      execOnNode: vi.fn(),
+    };
+
+    const code = await runCli(['node', 'status', '--json'], { io: capture.io, hc });
+
+    expect(code).toBe(0);
+    expect(capture.stderr()).toBe('');
+    const parsed = JSON.parse(capture.stdout()) as NodesStatusResult;
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error('Expected ok');
+    expect(parsed.schemaVersion).toBe('1');
+    expect(parsed.nodes).toEqual([]);
+  });
+
+  it('runs default node status handler in human mode and exits 0', async () => {
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () =>
+        okExec(
+          JSON.stringify({
+            machines: [{ name: 'node-1', state: 'connected', keeps_running_after_logout: true }],
+          }),
+        ),
+      ),
+      execOnNode: vi.fn(async () => okExec('', 18)),
+    };
+
+    const code = await runCli(['node', 'status'], { io: capture.io, hc });
+
+    expect(code).toBe(0);
+    expect(capture.stderr()).toBe('');
+    expect(capture.stdout()).toContain('ONLINE');
+    expect(capture.stdout()).toContain('node-1');
+  });
+
+  it('runs default node status handler and exits 1 with structured JSON error when hc fails', async () => {
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () => ({
+        stdout: '',
+        stderr: 'spawn hc ENOENT',
+        exitCode: 127,
+        durationMs: 1,
+      })),
+      execOnNode: vi.fn(),
+    };
+
+    const code = await runCli(['node', 'status', '--json'], { io: capture.io, hc });
+
+    expect(code).toBe(1);
+    expect(capture.stderr()).toBe('');
+    const parsed = JSON.parse(capture.stdout()) as NodesStatusResult;
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) throw new Error('Expected error');
+    expect(parsed.error.code).toBe('HC_MISSING');
+  });
+
+  it('runs default node status handler in human mode and writes error to stderr with exit 1 when hc fails', async () => {
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () => okExec('not-json')),
+      execOnNode: vi.fn(),
+    };
+
+    const code = await runCli(['node', 'status'], { io: capture.io, hc });
+
+    expect(code).toBe(1);
+    expect(capture.stdout()).toBe('');
+    expect(capture.stderr()).toContain('Error [HC_INVALID_OUTPUT]:');
+  });
+
+  it('delegates node status [--json] [--timeout <ms>] to injected nodeStatusHandler', async () => {
+    const capture = createCapturedIo();
+    const hc = createDummyHc();
+    const handler = vi.fn<NodeStatusHandler>(async (options, ctx) => {
+      ctx.io.stdout(`status:json=${String(options.json)}:timeout=${String(options.timeoutMs)}\n`);
+      return 0;
+    });
+
+    const code = await runCli(['node', 'status', '--json', '--timeout', '2500'], {
+      io: capture.io,
+      hc,
+      nodeStatusHandler: handler,
+    });
+
+    expect(code).toBe(0);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ json: true, timeoutMs: 2500 }, { hc, io: capture.io });
+    expect(capture.stdout()).toBe('status:json=true:timeout=2500\n');
+    expect(capture.stderr()).toBe('');
+  });
+
   it.each([
     { argv: ['unknown'], expectedPattern: /unknown command 'unknown'/i },
     { argv: ['--bogus'], expectedPattern: /unknown option '--bogus'/i },
@@ -178,6 +289,15 @@ describe('runCli', () => {
     { argv: ['node', 'check', ''], expectedPattern: /Invalid node name/i },
     { argv: ['node', 'check', '--', '-node'], expectedPattern: /Invalid node name/i },
     { argv: ['node', 'check', '-node'], expectedPattern: /unknown option/i },
+    { argv: ['node', 'status', 'extra'], expectedPattern: /too many arguments/i },
+    { argv: ['node', 'status', '--bogus'], expectedPattern: /unknown option '--bogus'/i },
+    { argv: ['node', 'status', '--timeout', '0'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', '-100'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', '50'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', '700000'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', 'abc'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', '500ms'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['node', 'status', '--timeout', '1.5'], expectedPattern: /Invalid --timeout/i },
   ])(
     'prints clean error to stderr (no stack trace) and exits 2 for invalid argv $argv',
     async ({ argv, expectedPattern }) => {

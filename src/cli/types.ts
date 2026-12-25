@@ -20,11 +20,27 @@ export type NodeCheckHandler = (
   context: NodeCheckContext,
 ) => Promise<number>;
 
+export interface NodeStatusOptions {
+  json: boolean;
+  timeoutMs?: number;
+}
+
+export interface NodeStatusContext {
+  hc: HcRunner;
+  io: CliIo;
+}
+
+export type NodeStatusHandler = (
+  options: NodeStatusOptions,
+  context: NodeStatusContext,
+) => Promise<number>;
+
 export interface CliDeps {
   io?: CliIo;
   version?: string;
   hc?: HcRunner;
   nodeCheckHandler?: NodeCheckHandler;
+  nodeStatusHandler?: NodeStatusHandler;
 }
 
 export interface CliRuntime {
@@ -32,5 +48,6 @@ export interface CliRuntime {
   version: string;
   hc: HcRunner;
   nodeCheckHandler: NodeCheckHandler;
+  nodeStatusHandler: NodeStatusHandler;
   setExitCode: (code: number) => void;
 }
