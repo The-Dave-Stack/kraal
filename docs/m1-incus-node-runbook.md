@@ -178,22 +178,31 @@ hc machine add --name <NODE_NAME> --install --via "$VIA"
 
 ---
 
-## 4. Verification Criteria (`kraalctl node check` blueprint)
+## 4. Verification Criteria (`kraalctl node check`)
 
-A node is **not ready** just because `hc machine ls` says `connected`. `kraalctl node check <node>` (M2-E1, read-only over `hc`; short alias `krl node check <node>`) gates on all **7 checks** below:
+A node is **not ready** just because `hc machine ls` says `connected`. `kraalctl node check <node>` (read-only over `hc`; short alias `krl node check <node>`) runs all **7 checks** below, distinguishing **Ubuntu/Incus-VM** rules from **generalized native Linux** hosts:
 
-1. **Transport & persistence:** `hc machine ls` reports `connected` **and** `keeps_running_after_logout: true` (directly reported by `hc machine ls` — no extra `loginctl` call needed).
-2. **Internal `hc` reachability:** `hc ls` succeeds from inside a node terminal (catches `/run/user/1000/...` vs `~/.local/state/...` socket mismatches caused by missing pre-start linger).
-3. **Sandbox sysctl:** `kernel.apparmor_restrict_unprivileged_userns` equals `1`.
-4. **Least-privilege agent user:** `sudo -n true` fails (non-zero exit) **and** `id -Gn` excludes both `sudo` and `docker`.
-5. **Binaries & interactive launchers:**
-   - Non-interactive binaries (`hc`, `git`, `gh`, `jq`, `curl`, `mise`, `node`, `npm`, `pnpm`, and configured harnesses) resolve via `hc exec --on <NODE_NAME>`.
-   - Interactive `parallel-work` shell launchers resolve via `bash -ic 'type ...'`.
-6. **Shell cleanliness, network & tool versions:**
-   - Opening a real interactive shell does **not** block on prompts (e.g., `oh-my-zsh` auto-update prompts caught on native hosts).
-   - DNS resolution and outbound HTTPS egress succeed (plus optional LAN-egress block check).
-   - Emit warnings on high `hc` response latency or outdated tool versions.
-7. **Operator auth readiness (informational only):** Report `gh auth status` (distinguishing broad OAuth vs fine-grained PAT as informational — **never** a check failure) and harness login readiness, without copying secrets.
+1. **Transport & persistence (`transport`):** `hc machine ls` reports `connected` **and** `keeps_running_after_logout: true` (directly reported by `hc machine ls` — no extra `loginctl` call needed).
+2. **Internal `hc` reachability (`hc-internal`):**
+   - **Generalized native Linux & VMs:** Runs `hc ls` from inside the node and checks for the runtime socket under `/run/user/$(id -u)` (dynamically resolved per user UID, e.g., `/run/user/1000` on the default Ubuntu/Incus VM) vs. the `~/.local/state` fallback socket (`HC_FALLBACK_SOCKET` -> `warn`).
+   - If `hc` is missing from the non-interactive `hc exec` `PATH`, falls back to `$SHELL -ic` under `timeout -k 1 4s` (treating exit codes `124`/`137` as timeout) and emits `warn` (`HC_INTERACTIVE_PATH_ONLY`) with a `~`-normalized path (`~/.local/bin/...`, never `/home/<user>/...`).
+3. **Sandbox sysctl (`sandbox-sysctl`):**
+   - **Ubuntu/Incus-VM:** Requires `kernel.apparmor_restrict_unprivileged_userns = 1` (`SYSCTL_RESTRICTED` -> `pass`; `0` or other values -> `fail` with `SYSCTL_UNRESTRICTED`).
+   - **Generalized native Linux:** Kernels without the Ubuntu AppArmor userns sysctl emit `info` (`SYSCTL_ABSENT`) rather than failing.
+4. **Least-privilege agent user (`least-privilege`):**
+   - Checks `UID != 0`, verifies `sudo -n true` is denied or `sudo` is absent, and verifies `id -Gn` excludes all **7 root-equivalent groups**: `sudo`, `wheel`, `docker`, `incus-admin`, `lxd`, `disk`, and `libvirt`.
+   - **Fail-closed:** An empty or incomplete privilege probe (`UID`, `SUDO`, or `GROUPS` missing) fails with `PRIVILEGE_PROBE_INCOMPLETE`.
+5. **Binaries & interactive launchers (`binaries-launchers`):**
+   - Checks required binaries (`hc`, `git`, `node`, `pnpm`) and optional binaries (`gh`, `jq`, `curl`, `mise`, `npm`) in non-interactive `hc exec` `PATH`.
+   - **Interactive `PATH` fallback:** If a binary is absent from non-interactive `PATH` but found via `$SHELL -ic` (`timeout -k 1 4s`, treating `124`/`137` as timeout), emits `warn` (`BINARY_INTERACTIVE_PATH_ONLY`) with `~`-normalized paths (`~/.local/bin/...`, never `/home/<user>/...`).
+   - **Launchers:** Probes interactive `parallel-work` shell launchers (`agy-coord`, `agy-build`, `agy-qa`) using the user's login shell `$SHELL -ic` (generalized beyond `bash -ic` on Ubuntu VMs).
+6. **Shell cleanliness, network, latency & versions (`shell-network`):**
+   - Opens a real interactive shell (`$SHELL -ic` with `timeout -k 1 4s`, treating `124`/`137` as timeout -> `fail` `SHELL_TIMEOUT`) to catch blocking prompts (e.g., `oh-my-zsh` auto-update prompts on native hosts).
+   - Verifies DNS resolution (`github.com`) and outbound HTTPS egress (`https://github.com`).
+   - Emits `warn` on high `hc` RTT latency (`> 2000 ms`, `HIGH_LATENCY`) or when Node.js is below `v26` (`NODE_VERSION_BELOW_MIN`) or undetected (`NODE_VERSION_UNDETECTED`).
+7. **Operator auth readiness (`operator-auth`, informational only):**
+   - Reports `gh auth status` — classifying fine-grained PAT (`github_pat_`) vs. broad OAuth tokens without leaking secrets or raw token strings — and **never** fails the node check.
+   - Probes installed harnesses (`agy`, `claude`, `codex`) into a 3-state status: `authenticated`, `unauthenticated`, or `unknown`.
 
 > **Pending verification — full VM reboot persistence:** Full VM reboot persistence (running `incus restart <NODE_NAME>` and confirming automatic `hc` reconnection, `user@1000` linger, `/etc/sysctl.d/99-kraal-userns.conf` reload, and `/run/user/1000/...` socket binding) is **still to be verified**.
 

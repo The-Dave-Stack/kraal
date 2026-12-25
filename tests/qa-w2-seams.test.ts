@@ -412,7 +412,7 @@ describe('Wave 2 cross-lane seams (CLI binary, node check, and README contract)'
 
   describe('CLI <-> README docs contract seam', () => {
     it('ensures every pnpm script documented in README.md exists in package.json', () => {
-      const pnpmBuiltins = new Set(['install', 'link', 'exec', 'add', 'remove', 'dlx']);
+      const pnpmBuiltins = new Set(['install', 'link', 'exec', 'add', 'remove', 'dlx', 'setup']);
       const scriptMatches = Array.from(readme.matchAll(/\bpnpm\s+([a-zA-Z0-9:_-]+)/g)).map(
         (m) => m[1]!,
       );
