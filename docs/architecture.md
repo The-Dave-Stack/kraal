@@ -8,8 +8,9 @@
 
 ```text
 +-------------------------------------------------------------------+
-|  LOCAL CLIENT: herdr-app (UI) + kraalctl CLI                      |
-|  - Unified multi-node view (spaces/tabs tagged by node)           |
+|  LOCAL CLIENT: herdr-app (UI) + kraalctl CLI + kraalctl mcp       |
+|  - Unified multi-node view (herdr-app/pw-desk via node status)    |
+|  - Read-only MCP v2 (stdio: kraal_node_status, kraal_node_check)  |
 |  - Manual epic placement (v1) -> Readiness+load scheduler (v2)    |
 +---------------------------+-----------------------+---------------+
                             | SSH socket forwarding | SSH socket forwarding
@@ -30,13 +31,18 @@
             +-------------------------------------------+
             |  COLLABORATION LAYER (ALL NODES: LOCAL &  |
             |  REMOTE — OPTIONAL MODULE, SHARED FABRIC) |
-            |  - Cookout (shared board)                 |
+            |  - Cookout (shared board + Web Admin UI)  |
             |  - Policy/gates (single hub writer)       |
             |  - Chat bridge (Slack, etc.)              |
             +-------------------------------------------+
 ```
 
-- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraalctl` CLI (`node init`, `node check`, `node sync`, `node status`; short alias `krl`).
+- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraalctl` CLI (`node init`, `node check`, `node sync`, `node status`, `mcp`; short alias `krl`).
+- **Core-first package layering ([ADR 0011](decisions/0011-core-first-cli-mcp-ui.md)):**
+  - **Pure core (`src/hc/`, `src/node/`):** Owns `hc` transport/protocol, node diagnostics, node status probes, structured reason codes (`reasonCode` + optional `value`), and cooperative `AbortSignal` timeout budgets. Core modules never import from `src/cli/`, `src/mcp/`, `src/bin/`, or `commander`; enforced in CI by `eslint-plugin-boundaries` and a boundary contract test.
+  - **Thin adapters (`src/cli/`, `src/mcp/`):** `commander` CLI and read-only MCP v2 server (`@modelcontextprotocol/server@2.6.0`, `stdio` transport exposing strictly read-only `kraal_node_status` and `kraal_node_check` with zero write/exec tools).
+  - **Explicit `package.json` `exports`:** Separates core entrypoints (`"."`, `"./hc"`, `"./node"`) from the CLI entrypoint (`"./cli"`).
+  - **Dual UI integration:** Local Desktop UI (`herdr-app` / `pw-desk`) consumes `kraalctl node status --json`; Web Admin Dashboard extends the Cookout fork (`The-Dave-Stack/cookout`).
 - **One node = one environment ([ADR 0007](decisions/0007-node-equals-environment.md)):** Small hosts run 1 native node directly on the OS; larger hosts can run **N isolated nodes** (e.g. Incus VMs or containers) on the same physical machine, each connected uniformly via `hc machine add` (`--via` SSH / `incus exec` / `docker exec`). Kraal supports both from M2 onward.
 - **Optional collaboration & governance (spans ALL nodes — local and remote alike):** Cookout (one shared board connecting every human and agent across all local and remote nodes uniformly), single-hub policy/gates engine (one authoritative writer for permissions table, ledger, and bridge; every local and remote node attaches with skill + hook only), and chat bridge.
 
