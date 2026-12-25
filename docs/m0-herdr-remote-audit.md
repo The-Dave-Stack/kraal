@@ -9,7 +9,7 @@
 
 **Multi-machine remote execution and UI visualization are ALREADY built natively into `hc 0.1.23` and `herdr-app 0.1.21`.**
 
-Kraal does **not** need to build a custom remote socket proxy or fork `herdr-core` to connect local `herdr-app` to remote Linux nodes. Instead, Kraal layers node provisioning (`kraal node init` / `sync`), readiness/quota/load telemetry (`kraal node status`), and `parallel-work` placement on top of `hc machine`.
+Kraal does **not** need to build a custom remote socket proxy or fork `herdr-core` to connect local `herdr-app` to remote Linux nodes. Instead, Kraal layers node provisioning (`kraalctl node init` / `sync`), readiness/quota/load telemetry (`kraalctl node status`), and `parallel-work` placement on top of `hc machine`.
 
 ---
 
@@ -49,8 +49,8 @@ Kraal does **not** need to build a custom remote socket proxy or fork `herdr-cor
 | Gap | Owner | Action Needed |
 | --- | --- | --- |
 | **`pw-desk space new --machine <m>`** (verify/expose `machine` flag in `pw-desk` spaces mod & reboot snapshot/restore for remote spaces) | `pw-desk-maintainer` | Small feature request when starting M1/M2 (native `herdr-app do space.new '{"machine":"<name>"}'` already works in M1) |
-| **Node provisioning & extensible user toolchain** (`hc machine add --install` only installs `hc`, not harnesses, `parallel-work`, `mise`, or user packages) | **Kraal** (M1 manual → M2 `kraal node init` / `sync`) | Build in `The-Dave-Stack/kraal` (zero secrets in sync, ADR `0005`) |
-| **Readiness, quota & load telemetry** (`kraal node status`) | **Kraal** (M2/M3) | Collect via `hc exec --on <machine>` using a read-only probe (no secrets/env vars) |
+| **Node provisioning & extensible user toolchain** (`hc machine add --install` only installs `hc`, not harnesses, `parallel-work`, `mise`, or user packages) | **Kraal** (M1 manual → M2 `kraalctl node init` / `sync`) | Build in `The-Dave-Stack/kraal-platform` (zero secrets in sync, ADR `0005`) |
+| **Readiness, quota & load telemetry** (`kraalctl node status`) | **Kraal** (M2/M3) | Collect via `hc exec --on <machine>` using a read-only probe (no secrets/env vars) |
 | **Epic placement** (manual `--node` in v1 → auto-scheduler in v2) | **Kraal** + `parallel-work` | In M1, open a remote `herdr-app` space on `<remote-node>` and run the full epic natively there (ADR `0006`) |
 | **Optional Cookout on remote nodes** | **Kraal** (optional module) | Each remote node runs its own board-pinned CLI + runner over HTTPS, independent of `hc` |
 
