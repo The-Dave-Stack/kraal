@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { detectHcError, parseMachineList } from '../hc/protocol.js';
 import type { HcMachine } from '../hc/protocol.js';
 import type { HcExecResult, HcRunner } from '../hc/runner.js';
+import { sanitizeToken } from './sanitize.js';
 import {
   DEFAULT_PER_NODE_TIMEOUT_MS,
   DEFAULT_TOTAL_TIMEOUT_MS,
@@ -40,24 +41,11 @@ const OFFLINE_HC_ERROR_KINDS = new Set([
   'machine_not_found',
 ]);
 
-const SAFE_TOKEN_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/i;
-
 function resolveTimeoutMs(value: number | undefined, fallback: number): number {
   if (value === undefined || !Number.isFinite(value) || value <= 0) {
     return fallback;
   }
   return Math.max(1, Math.round(value));
-}
-
-function sanitizeToken(value: string | undefined): string | undefined {
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!SAFE_TOKEN_PATTERN.test(normalized)) {
-    return undefined;
-  }
-  return normalized;
 }
 
 function isValidProbeNodeName(name: string): boolean {

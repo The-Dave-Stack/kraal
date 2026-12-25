@@ -378,7 +378,7 @@ describe('Node version warning, 3-state harness auth, and gh token redaction', (
     expect(JSON.stringify(classified)).not.toContain('github_pat_');
   });
 
-  it('redacts secrets in operator-auth exec failure details', async () => {
+  it('drops raw stderr secrets in operator-auth exec failure details', async () => {
     const fixture = createBaseFixture();
     fixture.operatorAuth = {
       stdout: '',
@@ -391,9 +391,10 @@ describe('Node version warning, 3-state harness auth, and gh token redaction', (
     const check = findCheck(report, 'operator-auth');
 
     expect(check.status).toBe('info');
+    expect(check.details).toBeUndefined();
     expect(JSON.stringify(check)).not.toContain('secret.jwt.token');
     expect(JSON.stringify(check)).not.toContain('github_pat_LEAKED99999');
-    expect(JSON.stringify(check)).toContain('[REDACTED_TOKEN]');
+    expect(JSON.stringify(check)).not.toContain('error using');
   });
 
   it('ignores crafted KEY=VALUE lines inside GH_STATUS_BEGIN..GH_STATUS_END in parseKeyValues', async () => {

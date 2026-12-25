@@ -4,6 +4,7 @@ import { parseMachineList } from '../../hc/protocol.js';
 import type { HcRunner } from '../../hc/runner.js';
 import type { CheckResult } from '../check-types.js';
 import { CHECK_REASON_CODES } from '../reason-codes.js';
+import { sanitizeToken, sanitizeVersion } from '../sanitize.js';
 import { buildResult, describeExecFailure, hasExecFailed } from './utils.js';
 
 export interface TransportCheckOutcome {
@@ -45,7 +46,7 @@ export async function checkTransport(
         'Failed to parse hc machine ls JSON output',
         durationMs,
         {
-          details: [parsed.error],
+          details: ['hc machine ls returned invalid or unexpected JSON output.'],
           reasonCode: CHECK_REASON_CODES.PARSE_ERROR,
         },
       ),
@@ -72,32 +73,34 @@ export async function checkTransport(
   }
 
   const resolvedNode = machine.name || node;
+  const safeState = sanitizeToken(machine.state) ?? 'unknown';
 
-  if (machine.state !== 'connected') {
+  if (safeState !== 'connected') {
     return {
       resolvedNode,
       result: buildResult(
         id,
         name,
         'fail',
-        `Node "${node}" is not connected (state: ${machine.state ?? 'unknown'})`,
+        `Node "${node}" is not connected (state: ${safeState})`,
         durationMs,
         {
           reasonCode: CHECK_REASON_CODES.NODE_DISCONNECTED,
           value: {
             resolvedNode,
-            state: machine.state ?? 'unknown',
+            state: safeState,
           },
         },
       ),
     };
   }
 
+  const safeVersion = sanitizeVersion(machine.version);
   const value = {
     resolvedNode,
-    state: machine.state,
+    state: safeState,
     keepsRunningAfterLogout: machine.keeps_running_after_logout === true,
-    ...(machine.version ? { version: machine.version } : {}),
+    ...(safeVersion !== undefined ? { version: safeVersion } : {}),
   };
 
   if (machine.keeps_running_after_logout !== true) {
@@ -121,8 +124,8 @@ export async function checkTransport(
   }
 
   const details: string[] = [];
-  if (machine.version) {
-    details.push(`remote hc version: ${machine.version}`);
+  if (safeVersion !== undefined) {
+    details.push(`remote hc version: ${safeVersion}`);
   }
   return {
     resolvedNode,

@@ -96,6 +96,7 @@ export const BINARIES_LAUNCHERS_SCRIPT = [
 ].join('\n');
 
 export const SHELL_NETWORK_SCRIPT = [
+  'printf "HOME_DIR=%s\\n" "${HOME:-}"',
   'user_shell="${SHELL:-/bin/sh}"',
   'printf "SHELL_BIN=%s\\n" "$user_shell"',
   'if command -v timeout >/dev/null 2>&1; then',

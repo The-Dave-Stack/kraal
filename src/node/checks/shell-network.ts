@@ -9,6 +9,7 @@ import {
   describeExecFailure,
   hasExecFailed,
   isTimeoutExitCode,
+  normalizeHomePath,
   parseKeyValues,
   parseNodeMajor,
 } from './utils.js';
@@ -54,7 +55,9 @@ export async function checkShellNetwork(
   }
 
   const kv = parseKeyValues(res.stdout);
-  const shellBin = kv.get('SHELL_BIN') ?? '/bin/sh';
+  const homeDir = kv.get('HOME_DIR');
+  const rawShellBin = kv.get('SHELL_BIN')?.trim();
+  const shellBin = rawShellBin ? normalizeHomePath(rawShellBin, homeDir) : '/bin/sh';
   const shellInteractive = kv.get('SHELL_INTERACTIVE') === 'ok';
   const shellRc = kv.get('SHELL_RC') ?? '1';
   const dns = kv.get('DNS') ?? 'fail';
