@@ -18,11 +18,11 @@ pnpm test
 pnpm check
 ```
 
-After `pnpm build`, run the built entrypoint directly (`./dist/bin/kraalctl.js`), or link both binaries (`kraalctl` and its short alias `krl`) onto your `PATH` with `pnpm link --global`:
+After `pnpm build`, run the built entrypoint directly (`./dist/bin/kraalctl.js`), or install both binaries (`kraalctl` and its short alias `krl`) globally onto your `PATH` with `pnpm add -g .`:
 
 ```bash
 # Optional: expose kraalctl and krl on PATH
-pnpm link --global
+pnpm add -g .
 
 # Help and version (or replace kraalctl with ./dist/bin/kraalctl.js)
 kraalctl --help

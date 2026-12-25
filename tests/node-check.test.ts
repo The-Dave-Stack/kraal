@@ -50,7 +50,7 @@ function createUbuntuVmFixture(node = 'vm-node-1'): Required<MockNodeFixture> {
       ].join('\n'),
     ),
     sandboxSysctl: ok(['STATE=present', 'VALUE=1'].join('\n')),
-    leastPrivilege: ok(['SUDO=absent', 'GROUPS=kraal users'].join('\n')),
+    leastPrivilege: ok(['UID=1001', 'SUDO=absent', 'GROUPS=kraal users'].join('\n')),
     binariesLaunchers: ok(
       [
         'BIN_hc=ok',
@@ -111,7 +111,7 @@ function createNativeLinuxFixture(node = 'native-host-1'): Required<MockNodeFixt
       ].join('\n'),
     ),
     sandboxSysctl: ok('STATE=absent\n'),
-    leastPrivilege: ok(['SUDO=denied', 'GROUPS=agent users'].join('\n')),
+    leastPrivilege: ok(['UID=1042', 'SUDO=denied', 'GROUPS=agent users'].join('\n')),
     binariesLaunchers: ok(
       [
         'BIN_hc=ok',
@@ -193,6 +193,7 @@ describe('runNodeChecks — host profiles', () => {
     expect(findCheck(report, 'hc-internal').summary).toContain('/run/user/1001');
     expect(findCheck(report, 'sandbox-sysctl').status).toBe('pass');
     expect(findCheck(report, 'least-privilege').status).toBe('pass');
+    expect(findCheck(report, 'least-privilege').summary).toContain('UID 1001');
     expect(findCheck(report, 'binaries-launchers').status).toBe('pass');
     expect(findCheck(report, 'shell-network').status).toBe('pass');
     expect(findCheck(report, 'operator-auth').status).toBe('info');
@@ -292,7 +293,9 @@ describe('runNodeChecks — individual check paths', () => {
 
   it('fails least-privilege when sudo -n true succeeds or user is in wheel/sudo/docker', async () => {
     const fixture = createNativeLinuxFixture('native-host-1');
-    fixture.leastPrivilege = ok(['SUDO=allowed', 'GROUPS=agent wheel docker'].join('\n'));
+    fixture.leastPrivilege = ok(
+      ['UID=1042', 'SUDO=allowed', 'GROUPS=agent wheel docker'].join('\n'),
+    );
     const hc = createMockHc(fixture);
 
     const report = await runNodeChecks('native-host-1', hc);
@@ -303,6 +306,61 @@ describe('runNodeChecks — individual check paths', () => {
     expect(check.details?.join('\n')).toContain('docker');
     expect(check.details?.join('\n')).toContain('Passwordless sudo');
   });
+
+  it('fails least-privilege when agent user is root (UID 0) even with sudo absent and non-privileged groups', async () => {
+    const fixture = createUbuntuVmFixture('vm-node-1');
+    fixture.leastPrivilege = ok(['UID=0', 'SUDO=absent', 'GROUPS=root'].join('\n'));
+    const hc = createMockHc(fixture);
+
+    const report = await runNodeChecks('vm-node-1', hc);
+
+    const check = findCheck(report, 'least-privilege');
+    expect(check.status).toBe('fail');
+    expect(check.summary).toContain('elevated privileges');
+    expect(check.details?.join('\n')).toContain('Agent user is root (UID 0).');
+  });
+
+  it.each(['incus-admin', 'lxd'] as const)(
+    'fails least-privilege when user belongs to root-equivalent group %s',
+    async (group) => {
+      const fixture = createNativeLinuxFixture('native-host-1');
+      fixture.leastPrivilege = ok(['UID=1042', 'SUDO=denied', `GROUPS=agent ${group}`].join('\n'));
+      const hc = createMockHc(fixture);
+
+      const report = await runNodeChecks('native-host-1', hc);
+
+      const check = findCheck(report, 'least-privilege');
+      expect(check.status).toBe('fail');
+      expect(check.summary).toContain('elevated privileges');
+      expect(check.details?.join('\n')).toContain(group);
+    },
+  );
+
+  it.each([
+    { label: 'empty stdout', stdout: '' },
+    { label: 'missing UID', stdout: ['SUDO=absent', 'GROUPS=kraal users'].join('\n') },
+    {
+      label: 'non-numeric UID',
+      stdout: ['UID=notanumber', 'SUDO=absent', 'GROUPS=kraal users'].join('\n'),
+    },
+    { label: 'missing SUDO', stdout: ['UID=1001', 'GROUPS=kraal users'].join('\n') },
+    { label: 'unknown SUDO', stdout: ['UID=1001', 'SUDO=maybe', 'GROUPS=kraal users'].join('\n') },
+    { label: 'missing GROUPS', stdout: ['UID=1001', 'SUDO=absent'].join('\n') },
+    { label: 'empty GROUPS', stdout: ['UID=1001', 'SUDO=absent', 'GROUPS='].join('\n') },
+  ])(
+    'fails closed on least-privilege when probe output is malformed ($label)',
+    async ({ stdout }) => {
+      const fixture = createUbuntuVmFixture('vm-node-1');
+      fixture.leastPrivilege = ok(stdout);
+      const hc = createMockHc(fixture);
+
+      const report = await runNodeChecks('vm-node-1', hc);
+
+      const check = findCheck(report, 'least-privilege');
+      expect(check.status).toBe('fail');
+      expect(check.summary).toContain('Incomplete privilege probe output');
+    },
+  );
 
   it('fails binaries-launchers when required binaries are missing and warns when launchers are missing', async () => {
     const missingRequiredFixture = createUbuntuVmFixture('vm-node-1');
