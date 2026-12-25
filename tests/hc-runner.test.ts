@@ -313,6 +313,22 @@ if (mode === '--mode-sleep') {
     expect(timeouts).toEqual([600_000, 600_000]);
   });
 
+  async function waitForProcessExit(pid: number, timeoutMs = 250): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      try {
+        process.kill(pid, 0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ESRCH') {
+          return true;
+        }
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    return false;
+  }
+
   it('force-kills a SIGTERM-ignoring child with SIGKILL within timeout budget and leaves zero orphans', async () => {
     const pidFile = join(tempDir, 'sigterm-child.pid');
     const runner = createHcRunner({ binary: fakeHcPath });
@@ -329,13 +345,8 @@ if (mode === '--mode-sleep') {
     const childPid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
     expect(Number.isInteger(childPid) && childPid > 0).toBe(true);
 
-    let alive = true;
-    try {
-      process.kill(childPid, 0);
-    } catch (err) {
-      alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
-    }
-    expect(alive).toBe(false);
+    const exited = await waitForProcessExit(childPid);
+    expect(exited).toBe(true);
   });
 
   it('tears down the entire process group including SIGTERM-ignoring grandchildren on timeout', async () => {
@@ -357,13 +368,8 @@ if (mode === '--mode-sleep') {
     };
     for (const pid of [pids.child, pids.grandchild]) {
       expect(Number.isInteger(pid) && pid > 0).toBe(true);
-      let alive = true;
-      try {
-        process.kill(pid, 0);
-      } catch (err) {
-        alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
-      }
-      expect(alive).toBe(false);
+      const exited = await waitForProcessExit(pid);
+      expect(exited).toBe(true);
     }
   });
 
@@ -386,13 +392,8 @@ if (mode === '--mode-sleep') {
 
       if (existsSync(pidFile)) {
         const childPid = Number.parseInt(readFileSync(pidFile, 'utf8').trim(), 10);
-        let alive = true;
-        try {
-          process.kill(childPid, 0);
-        } catch (err) {
-          alive = (err as NodeJS.ErrnoException).code !== 'ESRCH';
-        }
-        expect(alive).toBe(false);
+        const exited = await waitForProcessExit(childPid);
+        expect(exited).toBe(true);
       }
     } finally {
       clearTimeout(timer);

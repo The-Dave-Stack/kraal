@@ -1,5 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -199,13 +208,42 @@ function assertValidNodeCheckReport(report: NodeCheckReport, expectedNode: strin
   }
 }
 
+function newestMtimeMs(targetPath: string): number {
+  const stat = statSync(targetPath);
+  if (!stat.isDirectory()) {
+    return stat.mtimeMs;
+  }
+
+  let newest = stat.mtimeMs;
+  for (const entry of readdirSync(targetPath, { withFileTypes: true })) {
+    const childMtime = newestMtimeMs(join(targetPath, entry.name));
+    if (childMtime > newest) {
+      newest = childMtime;
+    }
+  }
+  return newest;
+}
+
+function isDistMissingOrStale(entryPath: string): boolean {
+  if (!existsSync(entryPath)) {
+    return true;
+  }
+
+  const distMtime = statSync(entryPath).mtimeMs;
+  const latestSrcMtime = Math.max(
+    newestMtimeMs(resolve(repoRoot, 'src')),
+    statSync(resolve(repoRoot, 'package.json')).mtimeMs,
+  );
+  return distMtime < latestSrcMtime;
+}
+
 describe('Wave 2 cross-lane seams (CLI binary, node check, and README contract)', () => {
   let fakeBinDir = '';
   let logSeq = 0;
 
   beforeAll(() => {
     const entryPath = resolve(repoRoot, pkg.bin['kraalctl'] ?? '');
-    if (!existsSync(entryPath)) {
+    if (isDistMissingOrStale(entryPath)) {
       execFileSync('pnpm', ['build'], { cwd: repoRoot, stdio: 'pipe' });
     }
 
