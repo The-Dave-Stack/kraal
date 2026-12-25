@@ -1,12 +1,12 @@
 # M1 Runbook — Provisioning an Incus VM Kraal Node (v2)
 
-This runbook captures the verified steps, hardening rules, and real-world operational findings encountered while provisioning and validating the first isolated Incus VM Kraal node (`<NODE_NAME>`) during **M1**. It serves as the direct blueprint for **`kraal host prepare`**, **`kraal node init`**, and **`kraal node check`** in **M2** (TypeScript CLI, see [ADR 0008](decisions/0008-typescript-stack.md)).
+This runbook captures the verified steps, hardening rules, and real-world operational findings encountered while provisioning and validating the first isolated Incus VM Kraal node (`<NODE_NAME>`) during **M1**. It serves as the direct blueprint for **`kraalctl host prepare`**, **`kraalctl node init`**, and **`kraalctl node check`** in **M2** (TypeScript CLI, see [ADR 0008](decisions/0008-typescript-stack.md) and [ADR 0010](decisions/0010-branding-kraal-platform-kraalctl.md)).
 
 > All hostnames, IPs, subnets, and usernames below are placeholders. Never copy secrets or credentials across nodes ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)).
 
 ---
 
-## 1. Host Preparation (`kraal host prepare` blueprint)
+## 1. Host Preparation (`kraalctl host prepare` blueprint)
 
 Run once on a Linux host with hardware virtualization (`/dev/kvm`, `vmx`/`svm`) and `sudo`.
 
@@ -55,11 +55,11 @@ sudo ufw allow in on incusbr0 to any port 67 proto udp
 sudo ufw allow in on incusbr0 to any port 53   # omit if using external DNS via DHCP
 sudo ufw route allow in on incusbr0
 ```
-> **Security TODO for `kraal host prepare`:** By default, `ufw route allow in on incusbr0` also permits egress to the host's LAN subnet (`RFC1918`). `kraal host prepare` should add an explicit deny rule for the host's LAN CIDR before the general route allow, unless the operator opts in (see [ADR 0009](decisions/0009-node-network-reachability.md)).
+> **Security TODO for `kraalctl host prepare`:** By default, `ufw route allow in on incusbr0` also permits egress to the host's LAN subnet (`RFC1918`). `kraalctl host prepare` should add an explicit deny rule for the host's LAN CIDR before the general route allow, unless the operator opts in (see [ADR 0009](decisions/0009-node-network-reachability.md)).
 
 ---
 
-## 2. VM Creation & Base Provisioning (`kraal node init` blueprint)
+## 2. VM Creation & Base Provisioning (`kraalctl node init` blueprint)
 
 ### Create & start the VM (two-user least-privilege separation)
 Provision **two distinct users** in `cloud-init`:
@@ -178,9 +178,9 @@ hc machine add --name <NODE_NAME> --install --via "$VIA"
 
 ---
 
-## 4. Verification Criteria (`kraal node check` blueprint)
+## 4. Verification Criteria (`kraalctl node check` blueprint)
 
-A node is **not ready** just because `hc machine ls` says `connected`. `kraal node check <node>` (M2-E1, read-only over `hc`) gates on all **7 checks** below:
+A node is **not ready** just because `hc machine ls` says `connected`. `kraalctl node check <node>` (M2-E1, read-only over `hc`; short alias `krl node check <node>`) gates on all **7 checks** below:
 
 1. **Transport & persistence:** `hc machine ls` reports `connected` **and** `keeps_running_after_logout: true` (directly reported by `hc machine ls` — no extra `loginctl` call needed).
 2. **Internal `hc` reachability:** `hc ls` succeeds from inside a node terminal (catches `/run/user/1000/...` vs `~/.local/state/...` socket mismatches caused by missing pre-start linger).

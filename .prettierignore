@@ -1,0 +1,9 @@
+dist/
+node_modules/
+coverage/
+pnpm-lock.yaml
+.worktrees/
+docs/
+README.md
+STATE.md
+AGENTS.md

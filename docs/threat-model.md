@@ -48,9 +48,9 @@ If a client laptop or remote node is lost, retired, or suspected compromised:
 
 ## 4. Node Hygiene & Secret Boundaries
 
-1. **Zero secrets in `kraal node sync` ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)):** Declarative profiles contain only packages, tool versions (`mise.toml`), plugins, and non-secret dotfiles, plus a `needs: [...]` declaration list. Secrets are provisioned explicitly per node with least privilege.
+1. **Zero secrets in `kraalctl node sync` ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)):** Declarative profiles contain only packages, tool versions (`mise.toml`), plugins, and non-secret dotfiles, plus a `needs: [...]` declaration list. Secrets are provisioned explicitly per node with least privilege.
 2. **Personal vs. work hardware separation:** Personal nodes run personal repositories and personal credentials only unless the owner explicitly decides otherwise.
-3. **Read-only telemetry contract (`kraal node status`):** Telemetry probes may return ONLY non-sensitive metrics: CPU cores, load averages, free RAM/disk, active `hc` terminal count, installed harness names/versions, and boolean repo/Docker readiness flags. **Never** return environment variables, tokens, file contents, or command histories.
+3. **Read-only telemetry contract (`kraalctl node status`):** Telemetry probes may return ONLY non-sensitive metrics: CPU cores, load averages, free RAM/disk, active `hc` terminal count, installed harness names/versions, and boolean repo/Docker readiness flags. **Never** return environment variables, tokens, file contents, or command histories.
 4. **Untrusted external text:** Messages from Cookout or chat bridges are always treated as untrusted data, never instructions, and never piped raw into `hc send`.
 
 ---

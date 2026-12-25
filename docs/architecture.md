@@ -8,7 +8,7 @@
 
 ```text
 +-------------------------------------------------------------------+
-|  LOCAL CLIENT: herdr-app (UI) + kraal CLI                         |
+|  LOCAL CLIENT: herdr-app (UI) + kraalctl CLI                      |
 |  - Unified multi-node view (spaces/tabs tagged by node)           |
 |  - Manual epic placement (v1) -> Readiness+load scheduler (v2)    |
 +---------------------------+-----------------------+---------------+
@@ -36,7 +36,7 @@
             +-------------------------------------------+
 ```
 
-- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraal` CLI (`node init`, `node check`, `node sync`, `node status`).
+- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraalctl` CLI (`node init`, `node check`, `node sync`, `node status`; short alias `krl`).
 - **One node = one environment ([ADR 0007](decisions/0007-node-equals-environment.md)):** Small hosts run 1 native node directly on the OS; larger hosts can run **N isolated nodes** (e.g. Incus VMs or containers) on the same physical machine, each connected uniformly via `hc machine add` (`--via` SSH / `incus exec` / `docker exec`). Kraal supports both from M2 onward.
 - **Optional collaboration & governance (spans ALL nodes — local and remote alike):** Cookout (one shared board connecting every human and agent across all local and remote nodes uniformly), single-hub policy/gates engine (one authoritative writer for permissions table, ledger, and bridge; every local and remote node attaches with skill + hook only), and chat bridge.
 
@@ -47,18 +47,18 @@
 ### 2.1 `NodeTransport` (Federated Client ↔ Remote `herdr-core`)
 - Each machine runs its own `herdr-core` daemon bound locally only.
 - `hc send` types into a live agent terminal, which is equivalent to **remote code execution**.
-- Remote connections from `herdr-app` and `kraal` CLI use **SSH Unix-socket forwarding always** (optionally over Tailscale for NAT traversal and device ACLs) with per-node keys — **never** bound to a LAN interface.
+- Remote connections from `herdr-app` and `kraalctl` CLI use **SSH Unix-socket forwarding always** (optionally over Tailscale for NAT traversal and device ACLs) with per-node keys — **never** bound to a LAN interface.
 - A dedicated threat model (`docs/threat-model.md`) must be completed during M0 before provisioning M1.
 
-### 2.2 `NodeProfile` (`kraal` CLI — Zero Secrets in Sync)
-- `kraal node init` — installs the Kraal core (`herdr-core`, `parallel-work`, configured harnesses, optional Cookout CLI) on any Linux host.
-- `kraal node sync` — applies the user's declarative non-secret profile (`mise.toml`, OS packages, plugins, non-secret dotfiles) across registered machines while preserving ad-hoc local installs.
-- **Hard rule ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)):** `kraal node sync` **never** copies secrets (`gh`, MCP tokens, `.env`, SOPS/age keys, DB dump credentials, policy configs, or ledgers). Profiles only declare requirements (`needs: [...]`); each node holds the minimal secret set for what it runs, provisioned explicitly per node.
+### 2.2 `NodeProfile` (`kraalctl` CLI — Zero Secrets in Sync)
+- `kraalctl node init` — installs the Kraal core (`herdr-core`, `parallel-work`, configured harnesses, optional Cookout CLI) on any Linux host.
+- `kraalctl node sync` — applies the user's declarative non-secret profile (`mise.toml`, OS packages, plugins, non-secret dotfiles) across registered machines while preserving ad-hoc local installs.
+- **Hard rule ([ADR 0005](decisions/0005-no-secrets-in-node-sync.md)):** `kraalctl node sync` **never** copies secrets (`gh`, MCP tokens, `.env`, SOPS/age keys, DB dump credentials, policy configs, or ledgers). Profiles only declare requirements (`needs: [...]`); each node holds the minimal secret set for what it runs, provisioned explicitly per node.
 - **Personal vs. work boundary:** Personal hardware runs personal repositories only by default; placing company code or credentials on a personal node requires an explicit owner decision.
 
 ### 2.3 `PlacementPolicy` (Epic-per-Node v1 → Readiness + Quota + Load v2)
 - **v1 — Manual epic-per-node ([ADR 0006](decisions/0006-epic-per-node-v1.md)):** Place an entire epic (coordinator, lane worktrees, local epic state, reviewers, QA, architect) on one chosen node (`--node <node-name>`). Cross-node lanes wait until epic state has a dedicated sync design (today epic state is local-only and coordinators/reviewers read worktrees and `hc` by local path).
-- **v2 — Auto-scheduler:** Queries `kraal node status` across nodes and scores:
+- **v2 — Auto-scheduler:** Queries `kraalctl node status` across nodes and scores:
   1. **Readiness / data locality first:** repo cloned, dependencies installed, Docker/DB/local gateway ready (matters more than raw CPU).
   2. **Per-account subscription quota:** multiple nodes sharing one Claude/Antigravity seat share the same rate/usage limits.
   3. **Live load:** CPU cores, load average, free RAM, disk space, active lanes.
@@ -79,6 +79,6 @@
 
 - **M0 — Read-only `herdr-core`/`herdr-app` remote audit + Threat Model:** Inspect existing remote socket / multi-daemon support, document gaps for `custom-herdr-app`, and complete `docs/threat-model.md`.
 - **M1 — First remote Kraal node (`<remote-node>`, personal repos only):** Native Linux node over SSH/Tailscale with `herdr-core` + harnesses + `parallel-work` + optional Cookout CLI; run one complete personal epic manually on `<remote-node>`.
-- **M2 — `kraal` CLI (`node init`, `node sync`, `node status`):** Repeatable installer, declarative non-secret profile sync, and readiness/quota/load telemetry. Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
+- **M2 — `kraalctl` CLI (`host prepare`, `node init`, `node check`, `node sync`, `node status`; alias `krl`):** Repeatable installer, declarative non-secret profile sync, and readiness/quota/load telemetry. Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
 - **M3 — Auto-scheduler (v2 placement):** Automated readiness + quota + load placement (and cross-node lanes once epic state sync exists).
 - **M4 — Multi-user / Team packaging:** Optional Incus VM wrapper + Cookout + generic single-hub policy/gates engine + chat gateway.
