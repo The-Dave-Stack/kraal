@@ -3,8 +3,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { createHcRunner } from '../src/hc/runner.js';
+import { computeRemoteTimeoutSecs, createHcRunner } from '../src/hc/runner.js';
 import type { ExecFileFn } from '../src/hc/runner.js';
+
+describe('computeRemoteTimeoutSecs', () => {
+  it('clamps NaN, non-positive, and Infinity safely into [1, 600]', () => {
+    expect(computeRemoteTimeoutSecs(Number.NaN)).toBe(1);
+    expect(computeRemoteTimeoutSecs(0)).toBe(1);
+    expect(computeRemoteTimeoutSecs(-500)).toBe(1);
+    expect(computeRemoteTimeoutSecs(Number.NEGATIVE_INFINITY)).toBe(1);
+    expect(computeRemoteTimeoutSecs(Number.POSITIVE_INFINITY)).toBe(600);
+    expect(computeRemoteTimeoutSecs(5_000)).toBe(5);
+    expect(computeRemoteTimeoutSecs(2_500)).toBe(2);
+    expect(computeRemoteTimeoutSecs(900_000)).toBe(600);
+  });
+});
 
 describe('createHcRunner', () => {
   let tempDir: string;
@@ -43,7 +56,7 @@ if (mode === '--mode-sleep') {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it('passes exact read-only argv with aligned --timeout and local grace buffer', async () => {
+  it('honors explicit per-call timeoutMs strictly without adding a silent grace buffer', async () => {
     const calls: Array<{ file: string; args: readonly string[]; timeout: number | undefined }> = [];
     const mockExecFile: ExecFileFn = (file, args, options, callback) => {
       calls.push({ file, args, timeout: options.timeout });
@@ -53,6 +66,7 @@ if (mode === '--mode-sleep') {
     const runner = createHcRunner({
       binary: 'hc',
       defaultTimeoutMs: 5000,
+      localTimeoutGraceMs: 2000,
       execFileImpl: mockExecFile,
     });
 
@@ -61,20 +75,28 @@ if (mode === '--mode-sleep') {
     expect(lsRes.stdout).toBe('{"machines":[]}');
     expect(lsRes.timedOut).toBeUndefined();
 
-    const execRes = await runner.execOnNode('node-1', ['uname', '-a'], { timeoutMs: 2500 });
-    expect(execRes.exitCode).toBe(0);
+    const execExplicit = await runner.execOnNode('node-1', ['uname', '-a'], { timeoutMs: 5000 });
+    expect(execExplicit.exitCode).toBe(0);
+
+    const execDefault = await runner.execOnNode('node-1', ['uname', '-a']);
+    expect(execDefault.exitCode).toBe(0);
 
     expect(calls).toEqual([
       { file: 'hc', args: ['machine', 'ls', '--json'], timeout: 5000 },
       {
         file: 'hc',
-        args: ['exec', '--on', 'node-1', '--timeout', '3', '--', 'uname', '-a'],
-        timeout: 4500,
+        args: ['exec', '--on', 'node-1', '--timeout', '5', '--', 'uname', '-a'],
+        timeout: 5000,
+      },
+      {
+        file: 'hc',
+        args: ['exec', '--on', 'node-1', '--timeout', '5', '--', 'uname', '-a'],
+        timeout: 7000,
       },
     ]);
   });
 
-  it('clamps remote --timeout to [1, 600] seconds', async () => {
+  it('defaults localTimeoutGraceMs to 0 and clamps remote --timeout to [1, 600] seconds', async () => {
     const calls: Array<{ args: readonly string[]; timeout: number | undefined }> = [];
     const mockExecFile: ExecFileFn = (_file, args, options, callback) => {
       calls.push({ args, timeout: options.timeout });
@@ -85,17 +107,66 @@ if (mode === '--mode-sleep') {
 
     await runner.execOnNode('node-1', ['true'], { timeoutMs: 120 });
     await runner.execOnNode('node-1', ['true'], { timeoutMs: 900_000 });
+    await runner.execOnNode('node-1', ['true'], { timeoutMs: Number.NaN });
+    await runner.execOnNode('node-1', ['true'], { timeoutMs: Number.POSITIVE_INFINITY });
 
     expect(calls).toEqual([
       {
         args: ['exec', '--on', 'node-1', '--timeout', '1', '--', 'true'],
-        timeout: 2120,
+        timeout: 120,
       },
       {
         args: ['exec', '--on', 'node-1', '--timeout', '600', '--', 'true'],
-        timeout: 902_000,
+        timeout: 900_000,
+      },
+      {
+        args: ['exec', '--on', 'node-1', '--timeout', '1', '--', 'true'],
+        timeout: 1000,
+      },
+      {
+        args: ['exec', '--on', 'node-1', '--timeout', '600', '--', 'true'],
+        timeout: 600_000,
       },
     ]);
+  });
+
+  it('returns immediately without spawning when signal is already aborted', async () => {
+    const mockExecFile = vi.fn<ExecFileFn>();
+    const runner = createHcRunner({ execFileImpl: mockExecFile });
+    const controller = new AbortController();
+    controller.abort(new Error('deadline already passed'));
+
+    const lsRes = await runner.machineLs({ signal: controller.signal });
+    expect(lsRes.aborted).toBe(true);
+    expect(lsRes.timedOut).toBe(true);
+    expect(lsRes.exitCode).toBe(124);
+    expect(lsRes.stderr).toContain('deadline already passed');
+
+    const execRes = await runner.execOnNode('node-1', ['true'], { signal: controller.signal });
+    expect(execRes.aborted).toBe(true);
+    expect(execRes.timedOut).toBe(true);
+    expect(execRes.exitCode).toBe(124);
+    expect(mockExecFile).not.toHaveBeenCalled();
+  });
+
+  it('cancels an in-flight child process cleanly when AbortSignal fires', async () => {
+    const runner = createHcRunner({ binary: fakeHcPath });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('cancelled by caller')), 80);
+
+    try {
+      const res = await runner.execOnNode('node-1', ['--mode-sleep'], {
+        timeoutMs: 10_000,
+        signal: controller.signal,
+      });
+
+      expect(res.aborted).toBe(true);
+      expect(res.timedOut).toBe(true);
+      expect(res.exitCode).toBe(124);
+      expect(res.durationMs).toBeLessThan(2_000);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   it.each(['', '-node', '--help', 'node 1', ' node-1'])(
@@ -124,6 +195,7 @@ if (mode === '--mode-sleep') {
     const res = await runner.execOnNode('node-1', ['cat', '/dev/zero']);
 
     expect(res.timedOut).toBeUndefined();
+    expect(res.aborted).toBeUndefined();
     expect(res.exitCode).toBe(1);
     expect(res.stderr).toContain('maxBuffer');
   });
@@ -141,13 +213,14 @@ if (mode === '--mode-sleep') {
   });
 
   it('reports timedOut: true and non-zero exit code when command exceeds timeout', async () => {
-    const runner = createHcRunner({ binary: fakeHcPath, localTimeoutGraceMs: 0 });
+    const runner = createHcRunner({ binary: fakeHcPath });
 
     const res = await runner.execOnNode('node-1', ['--mode-sleep'], { timeoutMs: 120 });
 
     expect(res.timedOut).toBe(true);
     expect(res.exitCode).not.toBe(0);
     expect(res.durationMs).toBeGreaterThanOrEqual(80);
+    expect(res.durationMs).toBeLessThan(2_000);
   });
 
   it('passes arguments verbatim without shell interpolation', async () => {

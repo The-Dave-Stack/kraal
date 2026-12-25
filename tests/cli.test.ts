@@ -48,7 +48,7 @@ describe('runCli', () => {
     },
   );
 
-  it.each([{ argv: ['--version'] }, { argv: ['-v'] }])(
+  it.each([{ argv: ['--version'] }, { argv: ['-v'] }, { argv: ['-V'] }])(
     'prints package version and exits 0 for $argv',
     async ({ argv }) => {
       const capture = createCapturedIo();
@@ -166,22 +166,30 @@ describe('runCli', () => {
   });
 
   it.each([
-    { argv: ['unknown'], expectedError: 'unknown command "unknown"' },
-    { argv: ['--bogus'], expectedError: 'unknown option "--bogus"' },
-    { argv: ['node'], expectedError: 'missing subcommand' },
-    { argv: ['node', 'bogus'], expectedError: 'unknown subcommand "node bogus"' },
-    { argv: ['node', 'check'], expectedError: 'missing required argument <node>' },
-    { argv: ['node', 'check', 'node-1', 'extra'], expectedError: 'unexpected argument "extra"' },
-    { argv: ['node', 'check', 'node-1', '--bogus'], expectedError: 'unknown option "--bogus"' },
+    { argv: ['unknown'], expectedPattern: /unknown command 'unknown'/i },
+    { argv: ['--bogus'], expectedPattern: /unknown option '--bogus'/i },
+    { argv: ['node'], expectedPattern: /missing subcommand/i },
+    { argv: ['node', 'bogus'], expectedPattern: /unknown subcommand "node bogus"/i },
+    { argv: ['node', 'check'], expectedPattern: /missing required argument 'node'/i },
+    { argv: ['node', 'check', 'node-1', 'extra'], expectedPattern: /too many arguments/i },
+    { argv: ['node', 'check', 'node-1', '--bogus'], expectedPattern: /unknown option '--bogus'/i },
+    { argv: ['node', 'check', 'node 1'], expectedPattern: /Invalid node name/i },
+    { argv: ['node', 'check', ' node-1'], expectedPattern: /Invalid node name/i },
+    { argv: ['node', 'check', ''], expectedPattern: /Invalid node name/i },
+    { argv: ['node', 'check', '--', '-node'], expectedPattern: /Invalid node name/i },
+    { argv: ['node', 'check', '-node'], expectedPattern: /unknown option/i },
   ])(
-    'prints error to stderr and exits 2 for invalid argv $argv',
-    async ({ argv, expectedError }) => {
+    'prints clean error to stderr (no stack trace) and exits 2 for invalid argv $argv',
+    async ({ argv, expectedPattern }) => {
       const capture = createCapturedIo();
-      const code = await runCli(argv, { io: capture.io });
+      const handler = vi.fn<NodeCheckHandler>(async () => 0);
+      const code = await runCli(argv, { io: capture.io, nodeCheckHandler: handler });
 
       expect(code).toBe(2);
       expect(capture.stdout()).toBe('');
-      expect(capture.stderr()).toContain(expectedError);
+      expect(capture.stderr()).toMatch(expectedPattern);
+      expect(capture.stderr()).not.toContain('    at ');
+      expect(handler).not.toHaveBeenCalled();
     },
   );
 });
