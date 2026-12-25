@@ -105,7 +105,7 @@ if (args[0] === 'exec') {
 
   if (script.includes('sudo -n true')) {
     const groups = scenario === 'native-linux' ? 'dev users' : 'kraal users';
-    process.stdout.write('SUDO=denied\\nGROUPS=' + groups + '\\n');
+    process.stdout.write('UID=1000\\nSUDO=denied\\nGROUPS=' + groups + '\\n');
     process.exit(0);
   }
 

@@ -20,7 +20,8 @@ const REQUIRED_BINARIES = ['hc', 'git', 'node', 'pnpm'] as const;
 const OPTIONAL_BINARIES = ['gh', 'jq', 'curl', 'mise', 'npm'] as const;
 const HARNESS_BINARIES = ['agy', 'claude', 'codex'] as const;
 const LAUNCHER_NAMES = ['agy-coord', 'agy-build', 'agy-qa'] as const;
-const PRIVILEGED_GROUPS = ['sudo', 'wheel', 'docker'] as const;
+const PRIVILEGED_GROUPS = ['sudo', 'wheel', 'docker', 'incus-admin', 'lxd'] as const;
+const VALID_SUDO_STATES = new Set(['allowed', 'denied', 'absent']);
 
 const HC_INTERNAL_SCRIPT = [
   'uid=$(id -u)',
@@ -58,6 +59,7 @@ const SANDBOX_SYSCTL_SCRIPT = [
 ].join('\n');
 
 const LEAST_PRIVILEGE_SCRIPT = [
+  'printf "UID=%s\\n" "$(id -u)"',
   'if command -v sudo >/dev/null 2>&1; then',
   '  if sudo -n true >/dev/null 2>&1; then',
   '    printf "SUDO=allowed\\n"',
@@ -399,12 +401,39 @@ async function checkLeastPrivilege(node: string, hc: HcRunner): Promise<CheckRes
   }
 
   const kv = parseKeyValues(res.stdout);
-  const sudoState = kv.get('SUDO') ?? 'unknown';
-  const groupsRaw = kv.get('GROUPS') ?? '';
+  const uidRaw = kv.get('UID')?.trim() ?? '';
+  const sudoState = kv.get('SUDO')?.trim() ?? '';
+  const groupsRaw = kv.get('GROUPS')?.trim() ?? '';
   const groups = groupsRaw.split(/\s+/).filter((g) => g.length > 0);
+
+  const probeProblems: string[] = [];
+  if (!/^\d+$/.test(uidRaw)) {
+    probeProblems.push(`Missing or invalid UID (${uidRaw || 'empty'}).`);
+  }
+  if (!VALID_SUDO_STATES.has(sudoState)) {
+    probeProblems.push(`Missing or unknown SUDO state (${sudoState || 'empty'}).`);
+  }
+  if (groups.length === 0) {
+    probeProblems.push('Missing or empty GROUPS output.');
+  }
+
+  if (probeProblems.length > 0) {
+    return buildResult(
+      id,
+      name,
+      'fail',
+      'Incomplete privilege probe output (failing closed)',
+      durationMs,
+      probeProblems,
+    );
+  }
+
   const foundPrivileged = PRIVILEGED_GROUPS.filter((g) => groups.includes(g));
 
   const issues: string[] = [];
+  if (Number(uidRaw) === 0) {
+    issues.push('Agent user is root (UID 0).');
+  }
   if (sudoState === 'allowed') {
     issues.push('Passwordless sudo (sudo -n true) succeeded.');
   }
@@ -421,7 +450,7 @@ async function checkLeastPrivilege(node: string, hc: HcRunner): Promise<CheckRes
     id,
     name,
     'pass',
-    `Unprivileged user (${sudoNote}; no sudo/wheel/docker groups)`,
+    `Unprivileged user (UID ${uidRaw}; ${sudoNote}; no privileged groups)`,
     durationMs,
   );
 }
