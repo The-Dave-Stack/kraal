@@ -1,6 +1,7 @@
 import { Command, CommanderError, Option } from 'commander';
 
 import { createHcRunner } from '../hc/runner.js';
+import { startKraalMcpStdioServer } from '../mcp/index.js';
 import { runNodeChecks } from '../node/checks.js';
 import { exitCodeForReport, formatNodeCheckJson, formatNodeCheckTable } from '../node/format.js';
 import { getNodesStatus } from '../node/status.js';
@@ -10,14 +11,24 @@ import {
   formatNodesStatusTable,
 } from '../node/status-format.js';
 import { DEFAULT_PER_NODE_TIMEOUT_MS } from '../node/status-types.js';
+import { registerMcpCommand } from './commands/mcp.js';
 import { registerNodeCommand } from './commands/node.js';
-import type { CliDeps, CliIo, CliRuntime, NodeCheckHandler, NodeStatusHandler } from './types.js';
+import type {
+  CliDeps,
+  CliIo,
+  CliRuntime,
+  McpHandler,
+  NodeCheckHandler,
+  NodeStatusHandler,
+} from './types.js';
 import { getPackageVersion } from './version.js';
 
 export type {
   CliDeps,
   CliIo,
   CliRuntime,
+  McpContext,
+  McpHandler,
   NodeCheckContext,
   NodeCheckHandler,
   NodeCheckOptions,
@@ -61,6 +72,12 @@ const defaultNodeStatusHandler: NodeStatusHandler = async (options, { hc, io }) 
   return exitCodeForNodesStatus(result);
 };
 
+const defaultMcpHandler: McpHandler = async ({ hc, version }) => {
+  const handle = await startKraalMcpStdioServer({ hc, version });
+  await handle.closed;
+  return 0;
+};
+
 function configureCommandTree(command: Command, io: CliIo): void {
   command.exitOverride();
   command.configureOutput({
@@ -90,7 +107,7 @@ export function createCliProgram(runtime: CliRuntime): Command {
     .allowExcessArguments(false)
     .addHelpText(
       'after',
-      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n',
+      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n  kraalctl mcp\n',
     )
     .on('option:V', () => {
       runtime.io.stdout(`${runtime.version}\n`);
@@ -98,6 +115,7 @@ export function createCliProgram(runtime: CliRuntime): Command {
     });
 
   registerNodeCommand(program, runtime);
+  registerMcpCommand(program, runtime);
   configureCommandTree(program, runtime.io);
 
   return program;
@@ -109,6 +127,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
   const hc = deps.hc ?? createHcRunner();
   const nodeCheckHandler = deps.nodeCheckHandler ?? defaultNodeCheckHandler;
   const nodeStatusHandler = deps.nodeStatusHandler ?? defaultNodeStatusHandler;
+  const mcpHandler = deps.mcpHandler ?? defaultMcpHandler;
 
   let exitCode = 0;
   const runtime: CliRuntime = {
@@ -117,6 +136,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     hc,
     nodeCheckHandler,
     nodeStatusHandler,
+    mcpHandler,
     setExitCode: (code: number) => {
       exitCode = code;
     },

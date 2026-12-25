@@ -33,7 +33,13 @@ describe('core-first architectural boundaries (ESLint contract)', () => {
     {
       name: 'src/node importing src/mcp',
       filePath: 'src/node/synthetic-violation.ts',
-      code: "import { startServer } from '../mcp/server.js';\nexport const leaked = startServer;\n",
+      code: "import { createKraalMcpServer } from '../mcp/index.js';\nexport const leaked = createKraalMcpServer;\n",
+      expectedRule: 'boundaries/dependencies',
+    },
+    {
+      name: 'src/node importing @modelcontextprotocol/server',
+      filePath: 'src/node/synthetic-violation.ts',
+      code: "import { McpServer } from '@modelcontextprotocol/server';\nexport const leaked = McpServer;\n",
       expectedRule: 'no-restricted-imports',
     },
     {
@@ -41,6 +47,30 @@ describe('core-first architectural boundaries (ESLint contract)', () => {
       filePath: 'src/node/synthetic-violation.ts',
       code: "import { Command } from 'commander';\nexport const leaked = Command;\n",
       expectedRule: 'no-restricted-imports',
+    },
+    {
+      name: 'src/node importing commander subpath',
+      filePath: 'src/node/synthetic-violation.ts',
+      code: "import * as cmd from 'commander/esm.mjs';\nexport const leaked = cmd;\n",
+      expectedRule: 'no-restricted-imports',
+    },
+    {
+      name: 'src/node importing kraal-platform/cli',
+      filePath: 'src/node/synthetic-violation.ts',
+      code: "import { runCli } from 'kraal-platform/cli';\nexport const leaked = runCli;\n",
+      expectedRule: 'no-restricted-imports',
+    },
+    {
+      name: 'src/node dynamic import commander',
+      filePath: 'src/node/synthetic-violation.ts',
+      code: "export const leaked = () => import('commander');\n",
+      expectedRule: 'no-restricted-syntax',
+    },
+    {
+      name: 'src/node dynamic import @modelcontextprotocol/server',
+      filePath: 'src/node/synthetic-violation.ts',
+      code: "export const leaked = () => import('@modelcontextprotocol/server');\n",
+      expectedRule: 'no-restricted-syntax',
     },
     {
       name: 'src/hc importing src/cli',
@@ -61,6 +91,12 @@ describe('core-first architectural boundaries (ESLint contract)', () => {
       expectedRule: 'no-restricted-imports',
     },
     {
+      name: 'src/hc importing @modelcontextprotocol/server',
+      filePath: 'src/hc/synthetic-violation.ts',
+      code: "import { McpServer } from '@modelcontextprotocol/server';\nexport const leaked = McpServer;\n",
+      expectedRule: 'no-restricted-imports',
+    },
+    {
       name: 'src/mcp importing src/cli',
       filePath: 'src/mcp/synthetic-violation.ts',
       code: "import { runCli } from '../cli/run.js';\nexport const leaked = runCli;\n",
@@ -69,6 +105,24 @@ describe('core-first architectural boundaries (ESLint contract)', () => {
     {
       name: 'src/mcp importing commander',
       filePath: 'src/mcp/synthetic-violation.ts',
+      code: "import { Command } from 'commander';\nexport const leaked = Command;\n",
+      expectedRule: 'no-restricted-imports',
+    },
+    {
+      name: 'src/mcp dynamic import commander',
+      filePath: 'src/mcp/synthetic-violation.ts',
+      code: "export const leaked = () => import('commander');\n",
+      expectedRule: 'no-restricted-syntax',
+    },
+    {
+      name: 'src/mcp importing kraal-platform/cli',
+      filePath: 'src/mcp/synthetic-violation.ts',
+      code: "import { runCli } from 'kraal-platform/cli';\nexport const leaked = runCli;\n",
+      expectedRule: 'no-restricted-imports',
+    },
+    {
+      name: 'src/bin importing commander',
+      filePath: 'src/bin/synthetic-violation.ts',
       code: "import { Command } from 'commander';\nexport const leaked = Command;\n",
       expectedRule: 'no-restricted-imports',
     },
@@ -101,12 +155,14 @@ describe('core-first architectural boundaries (ESLint contract)', () => {
       code: "import { createHcRunner } from '../hc/runner.js';\nexport const wired = createHcRunner;\n",
     },
     {
-      name: 'src/mcp importing src/node and src/hc',
+      name: 'src/mcp importing src/node, src/hc, @modelcontextprotocol/server, and zod',
       filePath: 'src/mcp/synthetic-valid.ts',
       code: [
+        "import { McpServer } from '@modelcontextprotocol/server';",
+        "import { z } from 'zod';",
         "import { createHcRunner } from '../hc/runner.js';",
         "import { runNodeChecks } from '../node/checks.js';",
-        'export const wired = [createHcRunner, runNodeChecks];',
+        'export const wired = [McpServer, z, createHcRunner, runNodeChecks];',
         '',
       ].join('\n'),
     },
