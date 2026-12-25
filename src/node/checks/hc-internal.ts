@@ -8,8 +8,8 @@ import {
   buildResult,
   describeExecFailure,
   hasExecFailed,
-  normalizeHomePath,
   parseKeyValues,
+  sanitizeInteractiveCommandLocation,
 } from './utils.js';
 
 export async function checkHcInternal(
@@ -46,7 +46,7 @@ export async function checkHcInternal(
   if (hcLs === 'missing') {
     const interactivePathRaw = kv.get('HC_INTERACTIVE_PATH')?.trim() ?? '';
     if (interactivePathRaw.length > 0) {
-      const normalizedPath = normalizeHomePath(interactivePathRaw, homeDir);
+      const normalizedPath = sanitizeInteractiveCommandLocation(interactivePathRaw, homeDir);
       const interactiveLs = kv.get('HC_INTERACTIVE_LS') ?? 'unknown';
       const details = [
         `Found hc at ${normalizedPath} in interactive shell PATH, but it is missing from non-interactive hc exec PATH.`,

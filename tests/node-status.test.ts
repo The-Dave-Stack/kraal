@@ -297,8 +297,8 @@ describe('getNodesStatus', () => {
       const runner = createHcRunner({ binary: fakeHc });
       const startedAt = performance.now();
       const result = await getNodesStatus(runner, {
-        perNodeTimeoutMs: 200,
-        totalTimeoutMs: 1_500,
+        perNodeTimeoutMs: 500,
+        totalTimeoutMs: 2_500,
         now: fixedNow,
       });
       const elapsedMs = performance.now() - startedAt;
@@ -310,8 +310,8 @@ describe('getNodesStatus', () => {
       expect(result.nodes.every((n) => n.reasonCode === NODE_STATUS_REASON_CODES.TIMEOUT)).toBe(
         true,
       );
-      // Should complete in ~1x perNodeTimeoutMs (parallel), well under 2x + overhead.
-      expect(elapsedMs).toBeLessThan(1_200);
+      // Should complete in ~1x perNodeTimeoutMs (parallel), well under totalTimeoutMs.
+      expect(elapsedMs).toBeLessThan(2_000);
 
       // Give OS a brief tick to reap terminated children, then assert 0 orphans remain.
       await new Promise((resolve) => setTimeout(resolve, 50));

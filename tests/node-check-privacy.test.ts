@@ -1,9 +1,19 @@
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { HcExecOptions, HcExecResult, HcRunner } from '../src/hc/runner.js';
 import type { CheckResult, NodeCheckReport } from '../src/node/check-types.js';
 import { runNodeChecks } from '../src/node/checks.js';
-import { hasExecFailed, redactSecrets } from '../src/node/checks/utils.js';
+import { BINARIES_LAUNCHERS_SCRIPT } from '../src/node/checks/probes.js';
+import {
+  hasExecFailed,
+  parseKeyValues,
+  redactSecrets,
+  sanitizeInteractiveCommandLocation,
+} from '../src/node/checks/utils.js';
 import { formatNodeCheckTable } from '../src/node/format.js';
 import { CHECK_REASON_CODES } from '../src/node/reason-codes.js';
 
@@ -392,5 +402,152 @@ describe('redactSecrets scrubbing', () => {
     expect(scrubbed).toContain('[REDACTED_HOST]');
     expect(scrubbed).toContain('[REDACTED_KEY_PATH]');
     expect(scrubbed).toContain('~/.local/bin/zsh');
+  });
+});
+
+describe('interactive shell alias sanitization and function path resolution', () => {
+  const SECRET_ALIAS_FRAGMENTS = [
+    '10.9.8.7',
+    '2222',
+    '/home/secret',
+    'agent@10.9.8.7',
+    'ssh -p',
+    '.ssh/key',
+  ] as const;
+
+  it('replaces non-path alias/function strings with "alias or function" and sanitizes absolute paths', () => {
+    expect(
+      sanitizeInteractiveCommandLocation(
+        "alias pnpm='ssh -p 2222 -i /home/secret/.ssh/key agent@10.9.8.7 pnpm'",
+        '/home/secret',
+      ),
+    ).toBe('alias or function');
+    expect(sanitizeInteractiveCommandLocation('mise', '/home/alice')).toBe('alias or function');
+    expect(sanitizeInteractiveCommandLocation('/home/alice/.local/bin/pnpm', '/home/alice')).toBe(
+      '~/.local/bin/pnpm',
+    );
+    expect(sanitizeInteractiveCommandLocation('/home/secret/.ssh/key', '/home/secret')).toBe(
+      '[REDACTED_KEY_PATH]',
+    );
+  });
+
+  it('never leaks raw alias definitions from IBIN_* or HC_INTERACTIVE_PATH into node check output', async () => {
+    const poisonedAlias = "alias pnpm='ssh -p 2222 -i /home/secret/.ssh/key agent@10.9.8.7 pnpm'";
+    const poisonedHcAlias = "alias hc='ssh -p 2222 -i /home/secret/.ssh/key agent@10.9.8.7 hc'";
+    const fixture = createConnectedFixture('public-node-1');
+    fixture.hcInternal = ok(
+      [
+        'UID=1001',
+        'HOME_DIR=/home/secret',
+        'RUN_USER_SOCK=yes',
+        'FALLBACK_SOCK=no',
+        'HC_LS=missing',
+        `HC_INTERACTIVE_PATH=${poisonedHcAlias}`,
+        'HC_INTERACTIVE_LS=ok',
+        'HC_INTERACTIVE_RC=0',
+      ].join('\n'),
+    );
+    fixture.binariesLaunchers = ok(
+      [
+        'HOME_DIR=/home/secret',
+        'BIN_hc=ok',
+        'BIN_git=ok',
+        'BIN_gh=ok',
+        'BIN_jq=ok',
+        'BIN_curl=ok',
+        'BIN_mise=missing',
+        'BIN_node=ok',
+        'BIN_npm=ok',
+        'BIN_pnpm=missing',
+        'BIN_agy=ok',
+        'BIN_claude=missing',
+        'BIN_codex=missing',
+        'SHELL_BIN=/bin/bash',
+        'LAUNCHER_agy-coord=ok',
+        'LAUNCHER_agy-build=ok',
+        'LAUNCHER_agy-qa=ok',
+        `IBIN_pnpm=${poisonedAlias}`,
+        'IBIN_mise=mise',
+        'LAUNCHER_PROBE_RC=0',
+      ].join('\n'),
+    );
+
+    const report = await runNodeChecks('public-node-1', createMockHc(fixture));
+    const jsonText = JSON.stringify(report);
+    const tableText = formatNodeCheckTable(report);
+
+    for (const fragment of SECRET_ALIAS_FRAGMENTS) {
+      expect(jsonText).not.toContain(fragment);
+      expect(tableText).not.toContain(fragment);
+    }
+
+    const bins = findCheck(report, 'binaries-launchers');
+    expect(bins.value).toMatchObject({
+      interactiveOnly: {
+        pnpm: 'alias or function',
+        mise: 'alias or function',
+      },
+    });
+
+    const hcCheck = findCheck(report, 'hc-internal');
+    expect(hcCheck.value).toMatchObject({
+      interactivePath: 'alias or function',
+    });
+  });
+
+  it('real BINARIES_LAUNCHERS_SCRIPT emits "alias or function" for secret alias and real path for shadowed function', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'kraal-alias-probe-'));
+    const homeDir = join(tempDir, 'home');
+    const localBin = join(homeDir, '.local', 'bin');
+    mkdirSync(localBin, { recursive: true });
+
+    try {
+      const miseStub = join(localBin, 'mise');
+      writeFileSync(miseStub, '#!/bin/sh\nexit 0\n', { encoding: 'utf8', mode: 0o755 });
+      chmodSync(miseStub, 0o755);
+
+      writeFileSync(
+        join(homeDir, '.bashrc'),
+        [
+          'export PATH="$HOME/.local/bin:$PATH"',
+          "alias pnpm='ssh -p 2222 -i /home/secret/.ssh/key agent@10.9.8.7 pnpm'",
+          'mise() { command mise "$@"; }',
+        ].join('\n') + '\n',
+        'utf8',
+      );
+
+      // Run detached (no controlling TTY, matching hc exec) with a minimal non-interactive PATH.
+      const res = await new Promise<{ status: number | null; stdout: string }>(
+        (resolve, reject) => {
+          const child = spawn('sh', ['-c', BINARIES_LAUNCHERS_SCRIPT], {
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: {
+              PATH: '/usr/bin:/bin',
+              HOME: homeDir,
+              SHELL: '/bin/bash',
+            },
+          });
+          let stdout = '';
+          child.stdout.setEncoding('utf8');
+          child.stdout.on('data', (chunk: string) => {
+            stdout += chunk;
+          });
+          child.on('error', reject);
+          child.on('close', (status) => resolve({ status, stdout }));
+        },
+      );
+      expect(res.status).toBe(0);
+
+      for (const fragment of SECRET_ALIAS_FRAGMENTS) {
+        expect(res.stdout).not.toContain(fragment);
+      }
+
+      const kv = parseKeyValues(res.stdout);
+      expect(kv.get('IBIN_pnpm')).toBe('alias or function');
+      expect(kv.get('IBIN_mise')).toBe(miseStub);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

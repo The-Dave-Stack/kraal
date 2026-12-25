@@ -17,6 +17,7 @@ import {
   isTimeoutExitCode,
   normalizeHomePath,
   parseKeyValues,
+  sanitizeInteractiveCommandLocation,
 } from './utils.js';
 
 export async function checkBinariesLaunchers(
@@ -51,7 +52,7 @@ export async function checkBinariesLaunchers(
     if (kv.get(`BIN_${bin}`) === 'ok') continue;
     const interactivePath = kv.get(`IBIN_${bin}`)?.trim() ?? '';
     if (interactivePath.length > 0) {
-      interactiveOnlyRequired[bin] = normalizeHomePath(interactivePath, homeDir);
+      interactiveOnlyRequired[bin] = sanitizeInteractiveCommandLocation(interactivePath, homeDir);
     } else {
       missingRequired.push(bin);
     }
@@ -63,7 +64,7 @@ export async function checkBinariesLaunchers(
     if (kv.get(`BIN_${bin}`) === 'ok') continue;
     const interactivePath = kv.get(`IBIN_${bin}`)?.trim() ?? '';
     if (interactivePath.length > 0) {
-      interactiveOnlyOptional[bin] = normalizeHomePath(interactivePath, homeDir);
+      interactiveOnlyOptional[bin] = sanitizeInteractiveCommandLocation(interactivePath, homeDir);
     } else {
       missingOptional.push(bin);
     }

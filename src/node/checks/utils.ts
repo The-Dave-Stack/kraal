@@ -119,6 +119,20 @@ export function normalizeHomePath(rawPath: string, homeDir?: string): string {
   return trimmed.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, '~');
 }
 
+/**
+ * Sanitizes an interactive-shell command location (`IBIN_*`, `HC_INTERACTIVE_PATH`).
+ * Any non-path value (e.g. a shell alias definition or bare function name) is replaced
+ * with `'alias or function'` so raw alias text can never leak SSH args, IPs, or key paths.
+ * Absolute paths have `/home/<user>` normalized to `~` and any embedded secrets redacted.
+ */
+export function sanitizeInteractiveCommandLocation(raw: string, homeDir?: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/')) {
+    return 'alias or function';
+  }
+  return redactSecrets(normalizeHomePath(trimmed, homeDir));
+}
+
 export function parseKeyValues(
   stdout: string,
   skipMarkerPairs: ReadonlyArray<readonly [string, string]> = [],
