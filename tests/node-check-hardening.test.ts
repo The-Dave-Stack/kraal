@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -640,5 +640,146 @@ describe('OPERATOR_AUTH_SCRIPT harness auth classification regressions', () => {
     expect(kv.get('HARNESS_AUTH_claude')).toBe('authenticated');
     expect(kv.get('HARNESS_AUTH_codex')).toBe('authenticated');
     expect(kv.get('HARNESS_AUTH_agy')).toBe('authenticated');
+  });
+
+  function runShellDetached(
+    script: string,
+    env: Record<string, string>,
+  ): Promise<{ status: number | null; stdout: string; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn('sh', ['-c', script], {
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env,
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk;
+      });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+  }
+
+  it('invokes "agy login --status" (not "agy auth status") and never leaks signed-in email', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'kraal-agy-status-'));
+    const binDir = join(tempDir, 'bin');
+    const homeDir = join(tempDir, 'home');
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(homeDir, { recursive: true });
+
+    try {
+      const writeAgyStub = (body: string) => {
+        const stubPath = join(binDir, 'agy');
+        writeFileSync(
+          stubPath,
+          [
+            '#!/bin/sh',
+            'if [ "$1" != "login" ] || [ "$2" != "--status" ]; then',
+            '  printf "Error: unexpected argument \\"%s\\"\\n" "$1" >&2',
+            '  exit 2',
+            'fi',
+            body,
+          ].join('\n') + '\n',
+          { encoding: 'utf8', mode: 0o755 },
+        );
+        chmodSync(stubPath, 0o755);
+      };
+
+      // Signed in: must classify as authenticated and never echo email.
+      writeAgyStub('printf "Signed in as operator@example.com (Pro).\\n"; exit 0');
+      const signedInRes = await runShellDetached(OPERATOR_AUTH_SCRIPT, {
+        PATH: `${binDir}:/usr/bin:/bin`,
+        HOME: homeDir,
+        SHELL: '/bin/sh',
+      });
+      expect(signedInRes.status).toBe(0);
+      expect(signedInRes.stdout).not.toContain('operator@example.com');
+      const signedInKv = parseKeyValues(signedInRes.stdout, [['GH_STATUS_BEGIN', 'GH_STATUS_END']]);
+      expect(signedInKv.get('HARNESSES')).toBe('agy');
+      expect(signedInKv.get('HARNESS_AUTH_agy')).toBe('authenticated');
+
+      // Not signed in: exit 1 with negative text must classify as unauthenticated.
+      writeAgyStub('printf "Not signed in.\\n"; exit 1');
+      const signedOutRes = await runShellDetached(OPERATOR_AUTH_SCRIPT, {
+        PATH: `${binDir}:/usr/bin:/bin`,
+        HOME: homeDir,
+        SHELL: '/bin/sh',
+      });
+      expect(signedOutRes.status).toBe(0);
+      const signedOutKv = parseKeyValues(signedOutRes.stdout, [
+        ['GH_STATUS_BEGIN', 'GH_STATUS_END'],
+      ]);
+      expect(signedOutKv.get('HARNESS_AUTH_agy')).toBe('unauthenticated');
+
+      // Unexpected error output: must classify as unknown.
+      writeAgyStub('printf "daemon unreachable\\n"; exit 1');
+      const unknownRes = await runShellDetached(OPERATOR_AUTH_SCRIPT, {
+        PATH: `${binDir}:/usr/bin:/bin`,
+        HOME: homeDir,
+        SHELL: '/bin/sh',
+      });
+      expect(unknownRes.status).toBe(0);
+      const unknownKv = parseKeyValues(unknownRes.stdout, [['GH_STATUS_BEGIN', 'GH_STATUS_END']]);
+      expect(unknownKv.get('HARNESS_AUTH_agy')).toBe('unknown');
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('detects and probes harnesses installed only in interactive shell PATH without leaking raw output', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'kraal-interactive-harness-'));
+    const homeDir = join(tempDir, 'home');
+    const localBin = join(homeDir, '.local', 'bin');
+    mkdirSync(localBin, { recursive: true });
+
+    try {
+      const agyStub = join(localBin, 'agy');
+      writeFileSync(
+        agyStub,
+        [
+          '#!/bin/sh',
+          'if [ "$1" = "login" ] && [ "$2" = "--status" ]; then',
+          '  printf "Signed in as secret.user@example.com (Team).\\n"',
+          '  exit 0',
+          'fi',
+          'exit 2',
+        ].join('\n') + '\n',
+        { encoding: 'utf8', mode: 0o755 },
+      );
+      chmodSync(agyStub, 0o755);
+
+      const claudeStub = join(localBin, 'claude');
+      writeFileSync(claudeStub, '#!/bin/sh\nprintf \'{"loggedIn": false}\\n\'\nexit 0\n', {
+        encoding: 'utf8',
+        mode: 0o755,
+      });
+      chmodSync(claudeStub, 0o755);
+
+      writeFileSync(join(homeDir, '.bashrc'), 'export PATH="$HOME/.local/bin:$PATH"\n', 'utf8');
+
+      // Non-interactive PATH intentionally excludes ~/.local/bin.
+      const res = await runShellDetached(OPERATOR_AUTH_SCRIPT, {
+        PATH: '/usr/bin:/bin',
+        HOME: homeDir,
+        SHELL: '/bin/bash',
+      });
+      expect(res.status).toBe(0);
+      expect(res.stdout).not.toContain('secret.user@example.com');
+
+      const kv = parseKeyValues(res.stdout, [['GH_STATUS_BEGIN', 'GH_STATUS_END']]);
+      expect(kv.get('HARNESSES')).toBe('agy claude');
+      expect(kv.get('HARNESS_AUTH_agy')).toBe('authenticated');
+      expect(kv.get('HARNESS_AUTH_claude')).toBe('unauthenticated');
+      expect(kv.has('HARNESS_AUTH_codex')).toBe(false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

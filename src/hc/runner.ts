@@ -208,6 +208,72 @@ function sendSignalToProcessTree(pid: number | undefined, sig: NodeJS.Signals): 
   }
 }
 
+const activeChildPids = new Set<number>();
+let signalHandlersAttached = false;
+
+function killActiveChildren(sig: NodeJS.Signals): void {
+  for (const pid of activeChildPids) {
+    sendSignalToProcessTree(pid, sig);
+  }
+}
+
+function onProcessExit(): void {
+  killActiveChildren('SIGKILL');
+}
+
+function handleTerminationSignal(signal: 'SIGINT' | 'SIGTERM'): void {
+  killActiveChildren('SIGTERM');
+  killActiveChildren('SIGKILL');
+  detachSignalHandlers();
+  if (process.listenerCount(signal) === 0) {
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    }
+  }
+}
+
+function onSigInt(): void {
+  handleTerminationSignal('SIGINT');
+}
+
+function onSigTerm(): void {
+  handleTerminationSignal('SIGTERM');
+}
+
+function attachSignalHandlers(): void {
+  if (signalHandlersAttached) return;
+  signalHandlersAttached = true;
+  process.on('SIGINT', onSigInt);
+  process.on('SIGTERM', onSigTerm);
+  process.on('exit', onProcessExit);
+}
+
+function detachSignalHandlers(): void {
+  if (!signalHandlersAttached) return;
+  signalHandlersAttached = false;
+  process.off('SIGINT', onSigInt);
+  process.off('SIGTERM', onSigTerm);
+  process.off('exit', onProcessExit);
+}
+
+function trackChildPid(pid: number | undefined): void {
+  if (pid === undefined) return;
+  activeChildPids.add(pid);
+  if (activeChildPids.size === 1) {
+    attachSignalHandlers();
+  }
+}
+
+function untrackChildPid(pid: number | undefined): void {
+  if (pid === undefined) return;
+  activeChildPids.delete(pid);
+  if (activeChildPids.size === 0) {
+    detachSignalHandlers();
+  }
+}
+
 function runWithSpawn(
   binary: string,
   args: readonly string[],
@@ -234,6 +300,7 @@ function runWithSpawn(
       detached: process.platform !== 'win32',
       windowsHide: true,
     });
+    trackChildPid(child.pid);
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -250,6 +317,7 @@ function runWithSpawn(
     let postSigkillTimer: ReturnType<typeof setTimeout> | undefined;
 
     const cleanup = (): void => {
+      untrackChildPid(child.pid);
       if (timeoutTimer !== undefined) {
         clearTimeout(timeoutTimer);
         timeoutTimer = undefined;
@@ -382,6 +450,7 @@ function runWithSpawn(
     });
 
     child.on('error', (err: NodeJS.ErrnoException) => {
+      untrackChildPid(child.pid);
       const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
       const exitCode = err.code === 'ENOENT' ? 127 : 1;
       settle({
@@ -393,6 +462,7 @@ function runWithSpawn(
     });
 
     child.on('close', (code) => {
+      untrackChildPid(child.pid);
       if (settled) return;
       if (maxBufferExceeded || aborted || timedOut) {
         settleTerminated();
