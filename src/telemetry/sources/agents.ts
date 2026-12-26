@@ -597,6 +597,90 @@ async function defaultReadLocalProcTable(): Promise<Map<number, LocalProcInfo>> 
   return procTable;
 }
 
+const activeInspectPids = new Set<number>();
+let inspectSignalHandlersAttached = false;
+
+function sendSignalToInspectTree(pid: number | undefined, sig: NodeJS.Signals): void {
+  if (pid === undefined) return;
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ESRCH') return;
+    }
+  }
+  try {
+    process.kill(pid, sig);
+  } catch {
+    // Process already exited.
+  }
+}
+
+function killActiveInspectChildren(sig: NodeJS.Signals): void {
+  for (const pid of activeInspectPids) {
+    sendSignalToInspectTree(pid, sig);
+  }
+}
+
+function onInspectExit(): void {
+  killActiveInspectChildren('SIGKILL');
+}
+
+function handleInspectTerminationSignal(signal: 'SIGINT' | 'SIGTERM'): void {
+  killActiveInspectChildren('SIGTERM');
+  killActiveInspectChildren('SIGKILL');
+  detachInspectSignalHandlers();
+  if (process.listenerCount(signal) === 0) {
+    try {
+      process.kill(process.pid, signal);
+    } catch {
+      process.exit(signal === 'SIGINT' ? 130 : 143);
+    }
+  }
+}
+
+function onInspectSigInt(): void {
+  handleInspectTerminationSignal('SIGINT');
+}
+
+function onInspectSigTerm(): void {
+  handleInspectTerminationSignal('SIGTERM');
+}
+
+function attachInspectSignalHandlers(): void {
+  if (inspectSignalHandlersAttached) return;
+  inspectSignalHandlersAttached = true;
+  process.on('SIGINT', onInspectSigInt);
+  process.on('SIGTERM', onInspectSigTerm);
+  process.on('exit', onInspectExit);
+}
+
+function detachInspectSignalHandlers(): void {
+  if (!inspectSignalHandlersAttached) return;
+  inspectSignalHandlersAttached = false;
+  process.off('SIGINT', onInspectSigInt);
+  process.off('SIGTERM', onInspectSigTerm);
+  process.off('exit', onInspectExit);
+}
+
+function trackInspectPid(pid: number | undefined): void {
+  if (pid === undefined) return;
+  activeInspectPids.add(pid);
+  if (activeInspectPids.size === 1) {
+    attachInspectSignalHandlers();
+  }
+}
+
+function untrackInspectPid(pid: number | undefined): void {
+  if (pid === undefined) return;
+  activeInspectPids.delete(pid);
+  if (activeInspectPids.size === 0) {
+    detachInspectSignalHandlers();
+  }
+}
+
 function createDefaultLocalTerminalInspect(hcBinary: string): LocalTerminalInspectFn {
   return (terminal, { signal, timeoutMs }) => {
     if (signal.aborted) {
@@ -608,30 +692,21 @@ function createDefaultLocalTerminalInspect(hcBinary: string): LocalTerminalInspe
         detached: process.platform !== 'win32',
         windowsHide: true,
       });
+      trackInspectPid(child.pid);
 
       const chunks: Buffer[] = [];
       let settled = false;
 
       const killTree = () => {
-        if (child.pid === undefined) return;
-        if (process.platform !== 'win32') {
-          try {
-            process.kill(-child.pid, 'SIGKILL');
-            return;
-          } catch {
-            // Fall through to direct kill.
-          }
-        }
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Already exited.
-        }
+        sendSignalToInspectTree(child.pid, 'SIGTERM');
+        sendSignalToInspectTree(child.pid, 'SIGKILL');
+        child.stdout?.destroy();
       };
 
       const finish = (value: LocalTerminalInspectResult | null) => {
         if (settled) return;
         settled = true;
+        untrackInspectPid(child.pid);
         clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
         resolve(value);
@@ -661,6 +736,8 @@ function createDefaultLocalTerminalInspect(hcBinary: string): LocalTerminalInspe
       });
 
       child.on('close', (code) => {
+        untrackInspectPid(child.pid);
+        if (settled) return;
         if (code !== 0) {
           finish(null);
           return;
@@ -917,7 +994,7 @@ export function createAgentsTelemetrySource(
             if (rootPid === undefined) {
               const inspected = await inspectTerminal(terminal, {
                 signal: ctx.signal,
-                timeoutMs: Math.min(ctx.timeoutMs, 1_500),
+                timeoutMs: Math.min(ctx.timeoutMs + 50, 1_500),
               });
               if (inspected) {
                 rootPid = inspected.pid;
@@ -926,6 +1003,10 @@ export function createAgentsTelemetrySource(
                   statusState = inspected.statusState;
                 }
               }
+            }
+
+            if (ctx.signal.aborted) {
+              return null;
             }
 
             const agentProc = findLiveAgentInProcTable(procTable, rootPid, foregroundPid);

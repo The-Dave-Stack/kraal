@@ -870,6 +870,89 @@ describe('agents telemetry source and getAgentsStatus', () => {
     expect(sanitizedNodeResult.nodes[0]?.node).toBe('local');
   });
 
+  it('E3-14 (--local): real hung hc get resolves on timeout and SIGTERM leaving 0 orphan hc processes', async () => {
+    const dir = makeTempDir('kraal-agents-local-hung-');
+    const timeoutPidFile = join(dir, 'timeout-pids.log');
+    const sigtermPidFile = join(dir, 'sigterm-pids.log');
+    const fakeHcTimeout = join(dir, 'fake-hc-timeout');
+    const fakeHcSigterm = join(dir, 'fake-hc-sigterm');
+
+    const makeFakeHcScript = (pidLogPath: string) =>
+      [
+        '#!/usr/bin/env node',
+        'const fs = require("node:fs");',
+        'const args = process.argv.slice(2);',
+        'if (args[0] === "ls") {',
+        '  process.stdout.write(JSON.stringify({ terminals: [{ address: "t15", state: "live", status: { state: "working" } }] }));',
+        '  process.exit(0);',
+        '}',
+        'if (args[0] === "get") {',
+        '  process.on("SIGTERM", () => {});',
+        `  fs.appendFileSync(${JSON.stringify(pidLogPath)}, String(process.pid) + "\\n");`,
+        '  setTimeout(() => {}, 30000);',
+        '}',
+      ].join('\n');
+
+    writeFileSync(fakeHcTimeout, makeFakeHcScript(timeoutPidFile), 'utf8');
+    chmodSync(fakeHcTimeout, 0o755);
+    writeFileSync(fakeHcSigterm, makeFakeHcScript(sigtermPidFile), 'utf8');
+    chmodSync(fakeHcSigterm, 0o755);
+
+    // 1. Timeout path using real createDefaultLocalTerminalInspect (no mock)
+    const runner = createHcRunner({ binary: fakeHcTimeout });
+    const startedAt = performance.now();
+    const timeoutResult = await getAgentsStatus(runner, {
+      local: true,
+      hcBinary: fakeHcTimeout,
+      perNodeTimeoutMs: 300,
+      totalTimeoutMs: 1_500,
+      readLocalProcTable: async () => new Map(),
+      now: fixedNow,
+    });
+    const elapsedMs = performance.now() - startedAt;
+
+    expect(elapsedMs).toBeLessThan(1_500);
+    expect(timeoutResult.ok).toBe(false);
+    if (!timeoutResult.ok) {
+      expect(timeoutResult.error.code).toBe(TELEMETRY_ERROR_CODES.STATUS_TIMEOUT);
+    }
+
+    await new Promise((r) => setTimeout(r, 80));
+    const timeoutPids = readFileSync(timeoutPidFile, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => Number.parseInt(line, 10));
+    expect(timeoutPids).toHaveLength(1);
+    expect(isPidAlive(timeoutPids[0]!)).toBe(false);
+
+    // 2. Real SIGTERM path sent to child process while detached hc get is hung
+    const distIndex = join(process.cwd(), 'dist', 'index.js');
+    if (existsSync(distIndex)) {
+      const childScript = join(dir, 'run-local-sigterm.mjs');
+      writeFileSync(
+        childScript,
+        [
+          `import { createHcRunner, getAgentsStatus } from ${JSON.stringify(distIndex)};`,
+          `const hc = createHcRunner({ binary: ${JSON.stringify(fakeHcSigterm)} });`,
+          `await getAgentsStatus(hc, { local: true, hcBinary: ${JSON.stringify(fakeHcSigterm)}, perNodeTimeoutMs: 5000, totalTimeoutMs: 10000 });`,
+        ].join('\n'),
+        'utf8',
+      );
+
+      const child = spawn(process.execPath, [childScript], { stdio: 'ignore' });
+      const hcGetPids = await waitForFileLines(sigtermPidFile, 1, 3_000);
+      expect(hcGetPids).toHaveLength(1);
+
+      child.kill('SIGTERM');
+      await new Promise<void>((resolve) => {
+        child.once('close', () => resolve());
+      });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(isPidAlive(hcGetPids[0]!)).toBe(false);
+    }
+  });
+
   it('E3-16: closed allow-list strips raw hc/private fields and MCP projection omits pid and sessionId', async () => {
     const hc: HcRunner = {
       machineLs: vi.fn(async () =>
