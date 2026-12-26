@@ -1,6 +1,6 @@
 # Kraal — Vision
 
-**Kraal** is an open-source, self-hosted, multi-machine platform for running and orchestrating coding agents (`claude-code`, `antigravity`, and future CLI harnesses) using the **`parallel-work`** methodology across any Linux machines a user or team owns (laptop, LAN workstation, VPS, bare metal, or isolated VMs/containers), visualized and controlled from a single local **`herdr-app`** workspace.
+**Kraal** is an open-source, self-hosted, multi-machine platform for running and orchestrating coding agents (`claude-code`, `antigravity`, and future CLI harnesses) using the **`parallel-work`** methodology across isolated remote Kraal VM nodes (controlled from the operator's primary local **`herdr-app`** workstation, with hypervisor hosts excluded via `~/.config/kraal/nodes.json` per [ADR 0012](decisions/0012-vm-node-topology-and-autonomy.md)).
 
 ---
 
@@ -32,7 +32,7 @@
 
 Kraal is structured around five modular interfaces so no deployment choice becomes lock-in:
 
-1. **Node runtime:** Native Linux OS (laptop, LAN workstation, VPS) by default; optional Incus VM (recommended for multi-user shared servers: guest kernel isolation + native Docker-in-VM) or container wrapper.
+1. **Node runtime:** Operator's local workstation as primary control node plus isolated Linux VMs (e.g. Incus VMs — guest kernel isolation + native Docker-in-VM, hypervisor hosts excluded via `~/.config/kraal/nodes.json`) as remote Kraal worker nodes ([ADR 0012](decisions/0012-vm-node-topology-and-autonomy.md)); each node runs and records local telemetry autonomously even when disconnected from the primary workstation.
 2. **Harness adapter:** Pluggable CLI harnesses (`claude-code`, `antigravity`, future CLIs) with uniform launch, resume, compaction, and optional board binding.
 3. **Board adapter *(optional)*:** Cookout first (stock upstream or `The-Dave-Stack/cookout` MIT fork).
 4. **Chat bridge *(optional)*:** Slack first (single hub gateway holding tokens, scoped strictly per relay/thread), extensible to other chat tools.
@@ -40,10 +40,11 @@ Kraal is structured around five modular interfaces so no deployment choice becom
 
 ---
 
-## 4. Isolation Position (When Multiple People Share a Remote Host)
+## 4. Node Topology, Autonomy, and Isolation Position
 
-- Kraal itself installs **natively** on any Linux OS — VMs and containers are **not** required for single-user multi-machine setups.
-- When multiple teammates share a remote server, each person brings their own model subscriptions/logins (never shared across people). In that multi-tenant scenario, **one VM per person** (e.g. Incus VMs, plain KVM, or Kata/Firecracker micro-VMs) is recommended over shared-kernel containers: each VM holds only its owner's credentials and gets its own guest kernel boundary plus clean Docker-in-VM support.
+- **Primary workstation + VM-only remote nodes ([ADR 0012](decisions/0012-vm-node-topology-and-autonomy.md)):** The operator's local workstation runs `herdr-app` and `kraalctl` as the primary control node. Every remote Kraal worker node is an **isolated VM** (such as an Incus VM) explicitly listed in `~/.config/kraal/nodes.json`; underlying physical/hypervisor hosts are never polled or surfaced as Kraal nodes.
+- **Autonomous local telemetry:** Each Kraal VM node continues running agents and recording local telemetry independently when the primary workstation sleeps or disconnects, and supports zero-config local inspection via `kraalctl agent status --local`.
+- **Multi-user shared servers:** When multiple teammates share a remote server, each person brings their own model subscriptions/logins (never shared across people). **One VM per person** (e.g. Incus VMs, plain KVM, or Kata/Firecracker micro-VMs) gives each owner an isolated guest kernel boundary, scoped credentials, and clean Docker-in-VM support.
 - **Honest caveat:** Anyone with root on the host can still inspect VM disks and memory; encrypted disks and minimal host admin access reduce exposure, nothing removes it completely.
 
 ---

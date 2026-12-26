@@ -1,7 +1,9 @@
 # ADR 0007: One Kraal Node Equals One Environment (Not One Physical Machine)
 
 - **Date:** 2026-12-24
-- **Status:** Accepted (2026-12-24)
+- **Status:** Accepted (2026-12-24) — refined for remote topology by [ADR 0012](0012-vm-node-topology-and-autonomy.md)
+
+> **Topology refinement ([ADR 0012](0012-vm-node-topology-and-autonomy.md)):** From `M2-E3` onward, remote Kraal worker nodes are **always isolated VMs** (for example, Incus VMs), while the operator's local workstation remains the primary control node. Underlying physical/hypervisor hosts are excluded from Kraal fleet membership via the explicit node registry (`~/.config/kraal/nodes.json`) and are never polled or surfaced by `kraalctl node status` or `kraalctl agent status`.
 
 ## Context
 
