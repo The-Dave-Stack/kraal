@@ -131,6 +131,26 @@ if (mode === '--mode-sleep') {
     ]);
   });
 
+  it('invokes hc ls --json via terminalLs with strict timeoutMs', async () => {
+    const calls: Array<{ file: string; args: readonly string[]; timeout: number | undefined }> = [];
+    const mockExecFile: ExecFileFn = (file, args, options, callback) => {
+      calls.push({ file, args, timeout: options.timeout });
+      callback(null, '{"terminals":[]}', '');
+    };
+
+    const runner = createHcRunner({
+      binary: 'hc',
+      defaultTimeoutMs: 5000,
+      execFileImpl: mockExecFile,
+    });
+
+    expect(typeof runner.terminalLs).toBe('function');
+    const res = await runner.terminalLs!({ timeoutMs: 2500 });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toBe('{"terminals":[]}');
+    expect(calls).toEqual([{ file: 'hc', args: ['ls', '--json'], timeout: 2500 }]);
+  });
+
   it('defaults localTimeoutGraceMs to 0 and clamps remote --timeout to [1, 600] seconds', async () => {
     const calls: Array<{ args: readonly string[]; timeout: number | undefined }> = [];
     const mockExecFile: ExecFileFn = (_file, args, options, callback) => {

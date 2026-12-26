@@ -29,6 +29,24 @@ export type {
   NodesStatusReport,
   NodesStatusResult,
 } from './status-types.js';
+export {
+  NODE_REGISTRY_ERROR_CODES,
+  NODE_REGISTRY_SCHEMA_VERSION,
+  loadNodeRegistry,
+  parseNodeRegistry,
+  resolveNodeRegistryPath,
+  validateNodeRegistry,
+} from './registry.js';
+export type {
+  LoadNodeRegistryFailure,
+  LoadNodeRegistryOptions,
+  LoadNodeRegistryResult,
+  LoadNodeRegistrySuccess,
+  NodeRegistry,
+  NodeRegistryEntry,
+  NodeRegistryErrorCode,
+  NodeRegistryErrorDetail,
+} from './registry.js';
 export { getNodesStatus } from './status.js';
 export {
   exitCodeForNodesStatus,

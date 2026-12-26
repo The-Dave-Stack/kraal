@@ -1,4 +1,5 @@
 import type { KnownNodeStatusReasonCode } from './reason-codes.js';
+import type { NodeRegistry } from './registry.js';
 
 export { NODE_STATUS_REASON_CODES } from './reason-codes.js';
 export type { KnownNodeStatusReasonCode, NodeStatusReasonCode } from './reason-codes.js';
@@ -11,6 +12,8 @@ export const DEFAULT_TOTAL_TIMEOUT_MS = 10_000;
 export type NodeStatus = 'online' | 'offline' | 'degraded' | 'timeout' | 'unknown';
 
 export const NODE_STATUS_ERROR_CODES = {
+  NODE_REGISTRY_MISSING: 'NODE_REGISTRY_MISSING',
+  NODE_REGISTRY_INVALID: 'NODE_REGISTRY_INVALID',
   HC_MISSING: 'HC_MISSING',
   HC_INVALID_OUTPUT: 'HC_INVALID_OUTPUT',
   HC_ERROR_PAYLOAD: 'HC_ERROR_PAYLOAD',
@@ -55,6 +58,10 @@ export interface NodesStatusError {
 export type NodesStatusResult = NodesStatusReport | NodesStatusError;
 
 export interface GetNodesStatusOptions {
+  /** Optional pre-loaded Kraal node registry (bypasses reading `nodes.json`). */
+  registry?: NodeRegistry;
+  /** Optional explicit path to `nodes.json`. */
+  nodesFile?: string;
   /** Per-node probe timeout in milliseconds (default: 5000). */
   perNodeTimeoutMs?: number;
   /** Total operation timeout budget in milliseconds (default: 10000). */

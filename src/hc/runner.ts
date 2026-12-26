@@ -19,6 +19,7 @@ export interface HcExecOptions {
 export interface HcRunner {
   machineLs(options?: HcExecOptions): Promise<HcExecResult>;
   execOnNode(node: string, args: readonly string[], options?: HcExecOptions): Promise<HcExecResult>;
+  terminalLs?(options?: HcExecOptions): Promise<HcExecResult>;
 }
 
 export type ExecFileFn = (
@@ -517,6 +518,14 @@ export function createHcRunner(options: CreateHcRunnerOptions = {}): HcRunner {
           ? sanitizeLocalTimeoutMs(execOptions.timeoutMs)
           : defaultTimeoutMs;
       return invoke(['machine', 'ls', '--json'], timeoutMs, execOptions?.signal);
+    },
+
+    terminalLs(execOptions?: HcExecOptions): Promise<HcExecResult> {
+      const timeoutMs =
+        execOptions?.timeoutMs !== undefined
+          ? sanitizeLocalTimeoutMs(execOptions.timeoutMs)
+          : defaultTimeoutMs;
+      return invoke(['ls', '--json'], timeoutMs, execOptions?.signal);
     },
 
     execOnNode(
