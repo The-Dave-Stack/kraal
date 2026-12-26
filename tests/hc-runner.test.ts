@@ -151,6 +151,31 @@ if (mode === '--mode-sleep') {
     expect(calls).toEqual([{ file: 'hc', args: ['ls', '--json'], timeout: 2500 }]);
   });
 
+  it('invokes hc get <terminal> --json via terminalGet with strict timeoutMs and validates terminal id', async () => {
+    const calls: Array<{ file: string; args: readonly string[]; timeout: number | undefined }> = [];
+    const mockExecFile: ExecFileFn = (file, args, options, callback) => {
+      calls.push({ file, args, timeout: options.timeout });
+      callback(null, '{"pid":1234}', '');
+    };
+
+    const runner = createHcRunner({
+      binary: 'hc',
+      defaultTimeoutMs: 5000,
+      execFileImpl: mockExecFile,
+    });
+
+    expect(typeof runner.terminalGet).toBe('function');
+    const res = await runner.terminalGet!('t15', { timeoutMs: 1200 });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toBe('{"pid":1234}');
+    expect(calls).toEqual([{ file: 'hc', args: ['get', 't15', '--json'], timeout: 1200 }]);
+
+    for (const invalid of ['', '-flag', '--help', 't 1', ' t1']) {
+      expect(() => runner.terminalGet!(invalid)).toThrow(/Invalid terminal id/);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
   it('defaults localTimeoutGraceMs to 0 and clamps remote --timeout to [1, 600] seconds', async () => {
     const calls: Array<{ args: readonly string[]; timeout: number | undefined }> = [];
     const mockExecFile: ExecFileFn = (_file, args, options, callback) => {

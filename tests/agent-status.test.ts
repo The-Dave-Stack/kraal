@@ -19,6 +19,7 @@ import type { NodeRegistry } from '../src/node/registry.js';
 import {
   AGENTS_TELEMETRY_SOURCE_ID,
   AGENT_TELEMETRY_STATUSES,
+  REMOTE_AGENTS_PROBE_SCRIPT,
   TELEMETRY_ERROR_CODES,
   TELEMETRY_REASON_CODES,
   TELEMETRY_SCHEMA_VERSION,
@@ -91,7 +92,7 @@ describe('agents telemetry source and getAgentsStatus', () => {
 
   it('E3-07: queries all registered nodes in one fleet call grouped by node with exact <node>/<terminal> addresses', async () => {
     const nodePayloads: Record<string, RawNodeAgentsProbePayload> = {
-      'kraal-dev-1': {
+      'kraal-vm-1': {
         collectorConfigured: { claude: true, agy: true },
         terminals: [
           {
@@ -119,7 +120,7 @@ describe('agents telemetry source and getAgentsStatus', () => {
           },
         ],
       },
-      'kraal-dev-2': {
+      'kraal-vm-2': {
         collectorConfigured: { claude: true, agy: true },
         terminals: [
           {
@@ -154,8 +155,8 @@ describe('agents telemetry source and getAgentsStatus', () => {
         okExec(
           JSON.stringify({
             machines: [
-              { name: 'kraal-dev-1', state: 'connected' },
-              { name: 'kraal-dev-2', state: 'connected' },
+              { name: 'kraal-vm-1', state: 'connected' },
+              { name: 'kraal-vm-2', state: 'connected' },
               { name: 'unregistered-host', state: 'connected' },
             ],
           }),
@@ -165,7 +166,7 @@ describe('agents telemetry source and getAgentsStatus', () => {
     };
 
     const result = await getAgentsStatus(hc, {
-      registry: makeRegistry(['kraal-dev-1', 'kraal-dev-2']),
+      registry: makeRegistry(['kraal-vm-1', 'kraal-vm-2']),
       now: fixedNow,
     });
 
@@ -181,11 +182,11 @@ describe('agents telemetry source and getAgentsStatus', () => {
     expect(result.nodes).toHaveLength(2);
 
     const node1 = result.nodes[0]!;
-    expect(node1.node).toBe('kraal-dev-1');
+    expect(node1.node).toBe('kraal-vm-1');
     expect(node1.status).toBe('ok');
     expect(node1.data?.agents).toEqual([
       {
-        address: 'kraal-dev-1/t15',
+        address: 'kraal-vm-1/t15',
         terminal: 't15',
         engine: 'claude',
         model: 'claude-opus-4-6',
@@ -202,8 +203,8 @@ describe('agents telemetry source and getAgentsStatus', () => {
     ]);
 
     const node2 = result.nodes[1]!;
-    expect(node2.node).toBe('kraal-dev-2');
-    expect(node2.data?.agents[0]?.address).toBe('kraal-dev-2/t9');
+    expect(node2.node).toBe('kraal-vm-2');
+    expect(node2.data?.agents[0]?.address).toBe('kraal-vm-2/t9');
     expect(node2.data?.agents[0]?.compactPercent).toBeNull();
   });
 
@@ -898,12 +899,11 @@ describe('agents telemetry source and getAgentsStatus', () => {
     writeFileSync(fakeHcSigterm, makeFakeHcScript(sigtermPidFile), 'utf8');
     chmodSync(fakeHcSigterm, 0o755);
 
-    // 1. Timeout path using real createDefaultLocalTerminalInspect (no mock)
+    // 1. Timeout path using real HcRunner.terminalGet (no mock, no hcBinary option)
     const runner = createHcRunner({ binary: fakeHcTimeout });
     const startedAt = performance.now();
     const timeoutResult = await getAgentsStatus(runner, {
       local: true,
-      hcBinary: fakeHcTimeout,
       perNodeTimeoutMs: 300,
       totalTimeoutMs: 1_500,
       readLocalProcTable: async () => new Map(),
@@ -935,7 +935,7 @@ describe('agents telemetry source and getAgentsStatus', () => {
         [
           `import { createHcRunner, getAgentsStatus } from ${JSON.stringify(distIndex)};`,
           `const hc = createHcRunner({ binary: ${JSON.stringify(fakeHcSigterm)} });`,
-          `await getAgentsStatus(hc, { local: true, hcBinary: ${JSON.stringify(fakeHcSigterm)}, perNodeTimeoutMs: 5000, totalTimeoutMs: 10000 });`,
+          `await getAgentsStatus(hc, { local: true, perNodeTimeoutMs: 5000, totalTimeoutMs: 10000 });`,
         ].join('\n'),
         'utf8',
       );
@@ -1132,5 +1132,367 @@ describe('agents telemetry source and getAgentsStatus', () => {
       },
     });
     expect(errText).toBe('Error [NODE_REGISTRY_MISSING]: Missing nodes.json\n');
+  });
+
+  it('uses injected HcRunner.terminalGet in --local mode without any hcBinary option', async () => {
+    const dir = makeTempDir('kraal-agents-local-runner-');
+    const fakeHome = join(dir, 'home');
+    const stateDir = join(fakeHome, '.local', 'state', 'kraal', 'telemetry', 'agents');
+    mkdirSync(stateDir, { recursive: true });
+
+    const fakeHc = join(dir, 'fake-hc');
+    writeFileSync(
+      fakeHc,
+      [
+        '#!/usr/bin/env node',
+        'const args = process.argv.slice(2);',
+        'if (args[0] === "ls") {',
+        '  process.stdout.write(JSON.stringify({ terminals: [{ address: "t21", state: "live" }] }));',
+        '  process.exit(0);',
+        '}',
+        'if (args[0] === "get" && args[1] === "t21") {',
+        '  process.stdout.write(JSON.stringify({ pid: 9500, foreground: { pid: 9501 }, status: { state: "working" } }));',
+        '  process.exit(0);',
+        '}',
+        'process.exit(1);',
+      ].join('\n'),
+      'utf8',
+    );
+    chmodSync(fakeHc, 0o755);
+
+    writeFileSync(
+      join(stateDir, 't21.json'),
+      JSON.stringify({
+        schemaVersion: '1',
+        terminal: 't21',
+        engine: 'claude',
+        pid: 9501,
+        pidStartTicks: 444555,
+        model: 'claude-opus-4-6',
+        state: 'working',
+        measuredAt: '2026-12-26T14:59:00Z',
+        usedTokens: 21000,
+        windowTokens: 200000,
+        windowPercent: 10.5,
+        compactPercent: 22.0,
+      }),
+      'utf8',
+    );
+
+    const procTable = new Map<number, LocalProcInfo>([
+      [9500, { pid: 9500, comm: 'zsh', ppid: 1, startTicks: 444550 }],
+      [9501, { pid: 9501, comm: 'claude', ppid: 9500, startTicks: 444555 }],
+    ]);
+
+    const runner = createHcRunner({ binary: fakeHc });
+    const result = await getAgentsStatus(runner, {
+      local: true,
+      homeDir: fakeHome,
+      readLocalProcTable: async () => procTable,
+      now: fixedNow,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected ok');
+    expect(result.nodes[0]?.data?.agents).toHaveLength(1);
+    expect(result.nodes[0]?.data?.agents[0]).toMatchObject({
+      address: 't21',
+      engine: 'claude',
+      telemetryStatus: 'MEASURED',
+      usedTokens: 21000,
+      pid: 9501,
+    });
+  });
+
+  it('isolates explicit homeDir from ambient XDG_STATE_HOME and honors injectable env', async () => {
+    const dir = makeTempDir('kraal-agents-env-isolation-');
+    const ambientState = join(dir, 'ambient-xdg-state');
+    const fakeHome = join(dir, 'fake-home');
+    const injectedState = join(dir, 'injected-xdg-state');
+
+    mkdirSync(join(ambientState, 'kraal', 'telemetry', 'agents'), { recursive: true });
+    mkdirSync(join(fakeHome, '.local', 'state', 'kraal', 'telemetry', 'agents'), {
+      recursive: true,
+    });
+    mkdirSync(join(injectedState, 'kraal', 'telemetry', 'agents'), { recursive: true });
+
+    const makeTel = (usedTokens: number) =>
+      JSON.stringify({
+        schemaVersion: '1',
+        terminal: 't31',
+        engine: 'claude',
+        pid: 6101,
+        pidStartTicks: 111222,
+        measuredAt: '2026-12-26T14:59:00Z',
+        usedTokens,
+        windowTokens: 200000,
+        windowPercent: (usedTokens * 100) / 200000,
+        compactPercent: 10.0,
+      });
+
+    // Ambient XDG_STATE_HOME has a distinct reading that MUST NOT leak when homeDir is passed.
+    writeFileSync(join(ambientState, 'kraal', 'telemetry', 'agents', 't31.json'), makeTel(12345));
+    writeFileSync(
+      join(fakeHome, '.local', 'state', 'kraal', 'telemetry', 'agents', 't31.json'),
+      makeTel(54321),
+    );
+    writeFileSync(join(injectedState, 'kraal', 'telemetry', 'agents', 't31.json'), makeTel(77777));
+
+    const procTable = new Map<number, LocalProcInfo>([
+      [6100, { pid: 6100, comm: 'zsh', ppid: 1, startTicks: 111200 }],
+      [6101, { pid: 6101, comm: 'claude', ppid: 6100, startTicks: 111222 }],
+    ]);
+
+    const hc: HcRunner = {
+      machineLs: vi.fn(),
+      execOnNode: vi.fn(),
+      terminalLs: vi.fn(async () =>
+        okExec(JSON.stringify({ terminals: [{ address: 't31', state: 'live', pid: 6100 }] })),
+      ),
+    };
+
+    const prevXdg = process.env['XDG_STATE_HOME'];
+    process.env['XDG_STATE_HOME'] = ambientState;
+    try {
+      const isolated = await getAgentsStatus(hc, {
+        local: true,
+        homeDir: fakeHome,
+        readLocalProcTable: async () => procTable,
+        now: fixedNow,
+      });
+      expect(isolated.ok).toBe(true);
+      if (!isolated.ok) throw new Error('Expected ok');
+      expect(isolated.nodes[0]?.data?.agents[0]?.usedTokens).toBe(54321);
+
+      const injected = await getAgentsStatus(hc, {
+        local: true,
+        env: { HOME: fakeHome, XDG_STATE_HOME: injectedState },
+        readLocalProcTable: async () => procTable,
+        now: fixedNow,
+      });
+      expect(injected.ok).toBe(true);
+      if (!injected.ok) throw new Error('Expected ok');
+      expect(injected.nodes[0]?.data?.agents[0]?.usedTokens).toBe(77777);
+    } finally {
+      if (prevXdg === undefined) {
+        delete process.env['XDG_STATE_HOME'];
+      } else {
+        process.env['XDG_STATE_HOME'] = prevXdg;
+      }
+    }
+  });
+
+  it('aligns local and remote collector detection with CLAUDE_CONFIG_DIR/AGY_CONFIG_DIR, string statusLine, and executable check', async () => {
+    const dir = makeTempDir('kraal-agents-collector-parity-');
+    const homeDir = join(dir, 'home');
+    const customClaudeDir = join(dir, 'custom-claude');
+    const customAgyDir = join(dir, 'custom-agy');
+    const binDir = join(dir, 'bin');
+    mkdirSync(homeDir, { recursive: true });
+    mkdirSync(customClaudeDir, { recursive: true });
+    mkdirSync(customAgyDir, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+
+    const validScript = join(binDir, 'kraal-telemetry-statusline');
+    writeFileSync(validScript, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(validScript, 0o755);
+
+    const nonExecScript = join(dir, 'nonexec-kraal-telemetry-statusline');
+    writeFileSync(nonExecScript, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(nonExecScript, 0o644);
+
+    const procTable = new Map<number, LocalProcInfo>([
+      [7100, { pid: 7100, comm: 'zsh', ppid: 1, startTicks: 222000 }],
+      [7101, { pid: 7101, comm: 'claude', ppid: 7100, startTicks: 222001 }],
+      [7200, { pid: 7200, comm: 'zsh', ppid: 1, startTicks: 222010 }],
+      [7201, { pid: 7201, comm: 'agy', ppid: 7200, startTicks: 222011 }],
+    ]);
+
+    const hc: HcRunner = {
+      machineLs: vi.fn(),
+      execOnNode: vi.fn(),
+      terminalLs: vi.fn(async () =>
+        okExec(
+          JSON.stringify({
+            terminals: [
+              { address: 't1', state: 'live', pid: 7100 },
+              { address: 't2', state: 'live', pid: 7200 },
+            ],
+          }),
+        ),
+      ),
+    };
+
+    // Case 1: dangling path (claude) and non-executable script (agy) -> both NO_COLLECTOR
+    writeFileSync(
+      join(customClaudeDir, 'settings.json'),
+      JSON.stringify({ statusLine: { command: '/nonexistent/kraal-telemetry-statusline claude' } }),
+    );
+    writeFileSync(
+      join(customAgyDir, 'settings.json'),
+      JSON.stringify({ statusLine: `${nonExecScript} agy` }),
+    );
+
+    const brokenRes = await getAgentsStatus(hc, {
+      local: true,
+      env: {
+        HOME: homeDir,
+        CLAUDE_CONFIG_DIR: customClaudeDir,
+        AGY_CONFIG_DIR: customAgyDir,
+        PATH: binDir,
+      },
+      readLocalProcTable: async () => procTable,
+      now: fixedNow,
+    });
+    expect(brokenRes.ok).toBe(true);
+    if (!brokenRes.ok) throw new Error('Expected ok');
+    expect(brokenRes.nodes[0]?.data?.agents.map((a) => [a.engine, a.telemetryStatus])).toEqual([
+      ['claude', 'NO_COLLECTOR'],
+      ['agy', 'NO_COLLECTOR'],
+    ]);
+
+    // Case 2: string statusLine via bare command on PATH (claude) + object command with executable path (agy) -> both NOT_YET_MEASURED
+    writeFileSync(
+      join(customClaudeDir, 'settings.json'),
+      JSON.stringify({ statusLine: 'kraal-telemetry-statusline claude' }),
+    );
+    writeFileSync(
+      join(customAgyDir, 'settings.json'),
+      JSON.stringify({ statusLine: { command: `${validScript} agy` } }),
+    );
+
+    const validRes = await getAgentsStatus(hc, {
+      local: true,
+      env: {
+        HOME: homeDir,
+        CLAUDE_CONFIG_DIR: customClaudeDir,
+        AGY_CONFIG_DIR: customAgyDir,
+        PATH: binDir,
+      },
+      readLocalProcTable: async () => procTable,
+      now: fixedNow,
+    });
+    expect(validRes.ok).toBe(true);
+    if (!validRes.ok) throw new Error('Expected ok');
+    expect(validRes.nodes[0]?.data?.agents.map((a) => [a.engine, a.telemetryStatus])).toEqual([
+      ['claude', 'NOT_YET_MEASURED'],
+      ['agy', 'NOT_YET_MEASURED'],
+    ]);
+
+    // Case 3: Remote probe script executes cleanly with identical collectorConfigured parity
+    const fakeHcBin = join(binDir, 'hc');
+    writeFileSync(fakeHcBin, '#!/bin/sh\nprintf \'{"terminals":[]}\\n\'\n', 'utf8');
+    chmodSync(fakeHcBin, 0o755);
+
+    const remoteOut = await new Promise<string>((resolveOut, rejectOut) => {
+      const child = spawn('sh', ['-c', REMOTE_AGENTS_PROBE_SCRIPT], {
+        env: {
+          ...process.env,
+          HOME: homeDir,
+          CLAUDE_CONFIG_DIR: customClaudeDir,
+          AGY_CONFIG_DIR: customAgyDir,
+          PATH: `${binDir}:${process.env['PATH'] ?? ''}`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d: Buffer) => {
+        out += d.toString('utf8');
+      });
+      child.stderr.on('data', (d: Buffer) => {
+        err += d.toString('utf8');
+      });
+      child.on('close', (code) => {
+        if (code === 0) resolveOut(out);
+        else rejectOut(new Error(`remote probe exited ${code}: ${err}`));
+      });
+    });
+
+    const parsedRemote = JSON.parse(remoteOut.trim()) as RawNodeAgentsProbePayload;
+    expect(parsedRemote.collectorConfigured).toEqual({ claude: true, agy: true });
+
+    // Point claude to dangling script and re-run remote probe -> claude: false, agy: true
+    writeFileSync(
+      join(customClaudeDir, 'settings.json'),
+      JSON.stringify({ statusLine: '/nonexistent/kraal-telemetry-statusline claude' }),
+    );
+    const remoteBrokenOut = await new Promise<string>((resolveOut, rejectOut) => {
+      const child = spawn('sh', ['-c', REMOTE_AGENTS_PROBE_SCRIPT], {
+        env: {
+          ...process.env,
+          HOME: homeDir,
+          CLAUDE_CONFIG_DIR: customClaudeDir,
+          AGY_CONFIG_DIR: customAgyDir,
+          PATH: `${binDir}:${process.env['PATH'] ?? ''}`,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (d: Buffer) => {
+        out += d.toString('utf8');
+      });
+      child.on('close', (code) => {
+        if (code === 0) resolveOut(out);
+        else rejectOut(new Error(`remote probe exited ${code}`));
+      });
+    });
+    const parsedRemoteBroken = JSON.parse(remoteBrokenOut.trim()) as RawNodeAgentsProbePayload;
+    expect(parsedRemoteBroken.collectorConfigured).toEqual({ claude: false, agy: true });
+  });
+
+  it('rejects telemetry files missing terminal or engine during identity matching', () => {
+    const entries = normalizeAgentTelemetryEntries(
+      {
+        collectorConfigured: { claude: true, agy: true },
+        terminals: [
+          {
+            terminal: 't40',
+            state: 'live',
+            engine: 'claude',
+            pid: 5101,
+            pidStartTicks: 333001,
+            telemetryFile: {
+              engine: 'claude',
+              pid: 5101,
+              pidStartTicks: 333001,
+              usedTokens: 15000,
+              windowTokens: 200000,
+              windowPercent: 7.5,
+              measuredAt: '2026-12-26T14:55:00Z',
+            },
+          },
+          {
+            terminal: 't41',
+            state: 'live',
+            engine: 'agy',
+            pid: 5102,
+            pidStartTicks: 333002,
+            telemetryFile: {
+              terminal: 't41',
+              pid: 5102,
+              pidStartTicks: 333002,
+              usedTokens: 20000,
+              windowTokens: 1000000,
+              windowPercent: 2.0,
+              measuredAt: '2026-12-26T14:55:00Z',
+            },
+          },
+        ],
+      },
+      { nodePrefix: 'kraal-vm-1', includeProcessIdentity: true },
+    );
+
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      terminal: 't40',
+      telemetryStatus: 'NOT_YET_MEASURED',
+      usedTokens: null,
+    });
+    expect(entries[1]).toMatchObject({
+      terminal: 't41',
+      telemetryStatus: 'NOT_YET_MEASURED',
+      usedTokens: null,
+    });
   });
 });

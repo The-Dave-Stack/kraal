@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
-import { readdir, readFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { access, readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { detectHcError } from '../../hc/protocol.js';
 import type { HcExecResult, HcRunner } from '../../hc/runner.js';
@@ -91,14 +91,31 @@ export const REMOTE_AGENTS_PROBE_SCRIPT = [
   'const telDir = path.join(stateBase, "kraal", "telemetry", "agents");',
   'const tidRe = /^[A-Za-z0-9_-]{1,64}$/;',
   'const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };',
+  'const isExecFile = (f) => { try { return fs.statSync(f).isFile() && (fs.accessSync(f, fs.constants.X_OK), true); } catch { return false; } };',
   'const hasCollector = (p) => {',
   '  const j = readJson(p);',
-  '  const cmd = j && typeof j === "object" && j.statusLine && typeof j.statusLine === "object" ? j.statusLine.command : null;',
-  '  return typeof cmd === "string" && cmd.includes("kraal-telemetry-statusline");',
+  '  if (!j || typeof j !== "object" || Array.isArray(j)) return false;',
+  '  const sl = j.statusLine;',
+  '  const cmd = typeof sl === "string" ? sl : (sl && typeof sl === "object" && typeof sl.command === "string" ? sl.command : null);',
+  '  if (typeof cmd !== "string" || !cmd.includes("kraal-telemetry-statusline")) return false;',
+  '  const t = cmd.trimStart();',
+  '  let exe = "";',
+  '  if (t.startsWith("\\"")) { const i = t.indexOf("\\"", 1); exe = i >= 0 ? t.slice(1, i) : t.slice(1); }',
+  '  else if (t.startsWith("\\x27")) { const i = t.indexOf("\\x27", 1); exe = i >= 0 ? t.slice(1, i) : t.slice(1); }',
+  '  else { const i = t.search(/\\s/); exe = i >= 0 ? t.slice(0, i) : t; }',
+  '  if (!exe) return false;',
+  '  if (exe.startsWith("~/")) exe = path.join(home, exe.slice(2));',
+  '  if (exe.includes("/")) return isExecFile(exe);',
+  '  for (const d of (process.env.PATH || "").split(path.delimiter)) {',
+  '    if (d && isExecFile(path.join(d, exe))) return true;',
+  '  }',
+  '  return false;',
   '};',
+  'const claudeDir = (process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CONFIG_DIR.trim()) || path.join(home, ".claude");',
+  'const agyDir = (process.env.AGY_CONFIG_DIR && process.env.AGY_CONFIG_DIR.trim()) || path.join(home, ".gemini", "config");',
   'const collectorConfigured = {',
-  '  claude: hasCollector(path.join(home, ".claude", "settings.json")),',
-  '  agy: hasCollector(path.join(home, ".gemini", "config", "settings.json")),',
+  '  claude: hasCollector(path.join(claudeDir, "settings.json")),',
+  '  agy: hasCollector(path.join(agyDir, "settings.json")),',
   '};',
   'let lsRaw;',
   'try {',
@@ -426,8 +443,8 @@ export function normalizeAgentTelemetryEntries(
       const filePid = parsePositiveInt(rawFile['pid']);
       const fileStartTicks = parsePositiveInt(rawFile['pidStartTicks'] ?? rawFile['pidStartTime']);
 
-      const terminalOk = fileTerminal === undefined || fileTerminal === terminal;
-      const engineOk = fileEngine === undefined || sanitizeEngine(fileEngine) === engine;
+      const terminalOk = typeof fileTerminal === 'string' && fileTerminal === terminal;
+      const engineOk = sanitizeEngine(fileEngine) === engine;
       const pidOk = filePid !== null && filePid === livePid;
       const startTicksOk = fileStartTicks !== null && fileStartTicks === liveStartTicks;
 
@@ -555,13 +572,131 @@ async function readJsonFile(filePath: string): Promise<Record<string, unknown> |
   }
 }
 
-async function isCollectorConfiguredAt(settingsPath: string): Promise<boolean> {
+function extractStatusLineCommand(parsed: Record<string, unknown>): string | null {
+  const statusLine = parsed['statusLine'];
+  if (typeof statusLine === 'string') {
+    return statusLine;
+  }
+  if (isRecord(statusLine) && typeof statusLine['command'] === 'string') {
+    return statusLine['command'];
+  }
+  return null;
+}
+
+function extractCommandExecutable(cmd: string, home: string): string | null {
+  if (!cmd.includes(COLLECTOR_COMMAND_MARKER)) {
+    return null;
+  }
+  const trimmed = cmd.trimStart();
+  if (trimmed.length === 0) return null;
+
+  let exe: string;
+  if (trimmed.startsWith('"')) {
+    const endIdx = trimmed.indexOf('"', 1);
+    exe = endIdx >= 0 ? trimmed.slice(1, endIdx) : trimmed.slice(1);
+  } else if (trimmed.startsWith("'")) {
+    const endIdx = trimmed.indexOf("'", 1);
+    exe = endIdx >= 0 ? trimmed.slice(1, endIdx) : trimmed.slice(1);
+  } else {
+    const wsIdx = trimmed.search(/\s/);
+    exe = wsIdx >= 0 ? trimmed.slice(0, wsIdx) : trimmed;
+  }
+
+  if (exe.length === 0) return null;
+  if (exe.startsWith('~/')) {
+    exe = join(home, exe.slice(2));
+  }
+  return exe;
+}
+
+async function isExecutableFile(filePath: string): Promise<boolean> {
+  try {
+    const info = await stat(filePath);
+    if (!info.isFile()) return false;
+    await access(filePath, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isCommandExecutable(exe: string, pathEnv: string): Promise<boolean> {
+  if (exe.includes('/')) {
+    return isExecutableFile(exe);
+  }
+  if (pathEnv.length === 0) return false;
+  for (const dir of pathEnv.split(delimiter)) {
+    if (dir.length === 0) continue;
+    if (await isExecutableFile(join(dir, exe))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function isCollectorConfiguredAt(
+  settingsPath: string,
+  home: string,
+  pathEnv: string,
+): Promise<boolean> {
   const parsed = await readJsonFile(settingsPath);
   if (!parsed) return false;
-  const statusLine = parsed['statusLine'];
-  if (!isRecord(statusLine)) return false;
-  const cmd = statusLine['command'];
-  return typeof cmd === 'string' && cmd.includes(COLLECTOR_COMMAND_MARKER);
+  const cmd = extractStatusLineCommand(parsed);
+  if (cmd === null) return false;
+  const exe = extractCommandExecutable(cmd, home);
+  if (exe === null) return false;
+  return isCommandExecutable(exe, pathEnv);
+}
+
+interface LocalTelemetryPaths {
+  home: string;
+  stateDir: string;
+  claudeSettingsPath: string;
+  agySettingsPath: string;
+  pathEnv: string;
+}
+
+function resolveLocalTelemetryPaths(options: {
+  homeDir?: string;
+  stateDir?: string;
+  env?: NodeJS.ProcessEnv;
+}): LocalTelemetryPaths {
+  const hasExplicitEnv = options.env !== undefined;
+  const env = options.env ?? process.env;
+  const isolatedHomeMode = options.homeDir !== undefined && !hasExplicitEnv;
+
+  const envHome = env['HOME']?.trim();
+  const home = options.homeDir ?? (envHome && envHome.length > 0 ? envHome : homedir());
+
+  const xdgStateHome = isolatedHomeMode ? undefined : env['XDG_STATE_HOME']?.trim();
+  const stateDir =
+    options.stateDir ??
+    join(
+      xdgStateHome && xdgStateHome.length > 0 ? xdgStateHome : join(home, '.local', 'state'),
+      'kraal',
+      'telemetry',
+      'agents',
+    );
+
+  const claudeConfigDir = isolatedHomeMode ? undefined : env['CLAUDE_CONFIG_DIR']?.trim();
+  const agyConfigDir = isolatedHomeMode ? undefined : env['AGY_CONFIG_DIR']?.trim();
+
+  const claudeSettingsPath = join(
+    claudeConfigDir && claudeConfigDir.length > 0 ? claudeConfigDir : join(home, '.claude'),
+    'settings.json',
+  );
+  const agySettingsPath = join(
+    agyConfigDir && agyConfigDir.length > 0 ? agyConfigDir : join(home, '.gemini', 'config'),
+    'settings.json',
+  );
+
+  return {
+    home,
+    stateDir,
+    claudeSettingsPath,
+    agySettingsPath,
+    pathEnv: env['PATH'] ?? '',
+  };
 }
 
 async function defaultReadLocalProcTable(): Promise<Map<number, LocalProcInfo>> {
@@ -597,174 +732,59 @@ async function defaultReadLocalProcTable(): Promise<Map<number, LocalProcInfo>> 
   return procTable;
 }
 
-const activeInspectPids = new Set<number>();
-let inspectSignalHandlersAttached = false;
+interface LocalTerminalInspectOutcome {
+  result: LocalTerminalInspectResult | null;
+  timedOut: boolean;
+}
 
-function sendSignalToInspectTree(pid: number | undefined, sig: NodeJS.Signals): void {
-  if (pid === undefined) return;
-  if (process.platform !== 'win32') {
-    try {
-      process.kill(-pid, sig);
-      return;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'ESRCH') return;
-    }
+async function inspectLocalTerminalViaHc(
+  hc: HcRunner,
+  terminal: string,
+  options: { signal: AbortSignal; timeoutMs: number },
+): Promise<LocalTerminalInspectOutcome> {
+  if (!hc.terminalGet || options.signal.aborted) {
+    return { result: null, timedOut: options.signal.aborted };
   }
+
+  let res: HcExecResult;
   try {
-    process.kill(pid, sig);
-  } catch {
-    // Process already exited.
-  }
-}
-
-function killActiveInspectChildren(sig: NodeJS.Signals): void {
-  for (const pid of activeInspectPids) {
-    sendSignalToInspectTree(pid, sig);
-  }
-}
-
-function onInspectExit(): void {
-  killActiveInspectChildren('SIGKILL');
-}
-
-function handleInspectTerminationSignal(signal: 'SIGINT' | 'SIGTERM'): void {
-  killActiveInspectChildren('SIGTERM');
-  killActiveInspectChildren('SIGKILL');
-  detachInspectSignalHandlers();
-  if (process.listenerCount(signal) === 0) {
-    try {
-      process.kill(process.pid, signal);
-    } catch {
-      process.exit(signal === 'SIGINT' ? 130 : 143);
-    }
-  }
-}
-
-function onInspectSigInt(): void {
-  handleInspectTerminationSignal('SIGINT');
-}
-
-function onInspectSigTerm(): void {
-  handleInspectTerminationSignal('SIGTERM');
-}
-
-function attachInspectSignalHandlers(): void {
-  if (inspectSignalHandlersAttached) return;
-  inspectSignalHandlersAttached = true;
-  process.on('SIGINT', onInspectSigInt);
-  process.on('SIGTERM', onInspectSigTerm);
-  process.on('exit', onInspectExit);
-}
-
-function detachInspectSignalHandlers(): void {
-  if (!inspectSignalHandlersAttached) return;
-  inspectSignalHandlersAttached = false;
-  process.off('SIGINT', onInspectSigInt);
-  process.off('SIGTERM', onInspectSigTerm);
-  process.off('exit', onInspectExit);
-}
-
-function trackInspectPid(pid: number | undefined): void {
-  if (pid === undefined) return;
-  activeInspectPids.add(pid);
-  if (activeInspectPids.size === 1) {
-    attachInspectSignalHandlers();
-  }
-}
-
-function untrackInspectPid(pid: number | undefined): void {
-  if (pid === undefined) return;
-  activeInspectPids.delete(pid);
-  if (activeInspectPids.size === 0) {
-    detachInspectSignalHandlers();
-  }
-}
-
-function createDefaultLocalTerminalInspect(hcBinary: string): LocalTerminalInspectFn {
-  return (terminal, { signal, timeoutMs }) => {
-    if (signal.aborted) {
-      return Promise.resolve(null);
-    }
-    return new Promise<LocalTerminalInspectResult | null>((resolve) => {
-      const child = spawn(hcBinary, ['get', terminal, '--json'], {
-        stdio: ['ignore', 'pipe', 'ignore'],
-        detached: process.platform !== 'win32',
-        windowsHide: true,
-      });
-      trackInspectPid(child.pid);
-
-      const chunks: Buffer[] = [];
-      let settled = false;
-
-      const killTree = () => {
-        sendSignalToInspectTree(child.pid, 'SIGTERM');
-        sendSignalToInspectTree(child.pid, 'SIGKILL');
-        child.stdout?.destroy();
-      };
-
-      const finish = (value: LocalTerminalInspectResult | null) => {
-        if (settled) return;
-        settled = true;
-        untrackInspectPid(child.pid);
-        clearTimeout(timer);
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      };
-
-      const onAbort = () => {
-        killTree();
-        finish(null);
-      };
-
-      signal.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(
-        () => {
-          killTree();
-          finish(null);
-        },
-        Math.max(1, timeoutMs),
-      );
-      timer.unref();
-
-      child.stdout?.on('data', (chunk: Buffer) => {
-        chunks.push(chunk);
-      });
-
-      child.on('error', () => {
-        finish(null);
-      });
-
-      child.on('close', (code) => {
-        untrackInspectPid(child.pid);
-        if (settled) return;
-        if (code !== 0) {
-          finish(null);
-          return;
-        }
-        try {
-          const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (!isRecord(parsed)) {
-            finish(null);
-            return;
-          }
-          const pid = typeof parsed['pid'] === 'number' ? parsed['pid'] : undefined;
-          const fg = isRecord(parsed['foreground']) ? parsed['foreground'] : null;
-          const foregroundPid = fg && typeof fg['pid'] === 'number' ? fg['pid'] : undefined;
-          const statusObj = isRecord(parsed['status']) ? parsed['status'] : null;
-          const statusState =
-            statusObj && typeof statusObj['state'] === 'string' ? statusObj['state'] : null;
-          finish({
-            ...(pid !== undefined ? { pid } : {}),
-            ...(foregroundPid !== undefined ? { foregroundPid } : {}),
-            statusState,
-          });
-        } catch {
-          finish(null);
-        }
-      });
+    res = await hc.terminalGet(terminal, {
+      timeoutMs: Math.max(1, options.timeoutMs),
+      signal: options.signal,
     });
-  };
+  } catch {
+    return { result: null, timedOut: options.signal.aborted };
+  }
+
+  if (res.timedOut || res.aborted || options.signal.aborted) {
+    return { result: null, timedOut: true };
+  }
+  if (res.exitCode !== 0) {
+    return { result: null, timedOut: false };
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(res.stdout.trim());
+    if (!isRecord(parsed)) {
+      return { result: null, timedOut: false };
+    }
+    const pid = typeof parsed['pid'] === 'number' ? parsed['pid'] : undefined;
+    const fg = isRecord(parsed['foreground']) ? parsed['foreground'] : null;
+    const foregroundPid = fg && typeof fg['pid'] === 'number' ? fg['pid'] : undefined;
+    const statusObj = isRecord(parsed['status']) ? parsed['status'] : null;
+    const statusState =
+      statusObj && typeof statusObj['state'] === 'string' ? statusObj['state'] : null;
+    return {
+      result: {
+        ...(pid !== undefined ? { pid } : {}),
+        ...(foregroundPid !== undefined ? { foregroundPid } : {}),
+        statusState,
+      },
+      timedOut: false,
+    };
+  } catch {
+    return { result: null, timedOut: false };
+  }
 }
 
 function localErrorMessage(code: TelemetryErrorCode): string {
@@ -787,9 +807,7 @@ export function createAgentsTelemetrySource(
 ): TelemetrySource<NodeAgentsTelemetryData> {
   const includeProcessIdentity = options.includeProcessIdentity ?? true;
   const localNodeLabel = sanitizeNodeLabel(options.localNodeName);
-  const hcBinary = options.hcBinary ?? 'hc';
-  const inspectTerminal =
-    options.localTerminalInspect ?? createDefaultLocalTerminalInspect(hcBinary);
+  const customInspectTerminal: LocalTerminalInspectFn | undefined = options.localTerminalInspect;
   const readProcTable = options.readLocalProcTable ?? defaultReadLocalProcTable;
 
   return {
@@ -938,19 +956,15 @@ export function createAgentsTelemetrySource(
         };
       }
 
-      const home = options.homeDir ?? process.env['HOME'] ?? homedir();
-      const stateDir =
-        options.stateDir ??
-        join(
-          process.env['XDG_STATE_HOME'] || join(home, '.local', 'state'),
-          'kraal',
-          'telemetry',
-          'agents',
-        );
+      const paths = resolveLocalTelemetryPaths({
+        ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
+        ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
+        ...(options.env !== undefined ? { env: options.env } : {}),
+      });
 
       const [claudeConfigured, agyConfigured] = await Promise.all([
-        isCollectorConfiguredAt(join(home, '.claude', 'settings.json')),
-        isCollectorConfiguredAt(join(home, '.gemini', 'config', 'settings.json')),
+        isCollectorConfiguredAt(paths.claudeSettingsPath, paths.home, paths.pathEnv),
+        isCollectorConfiguredAt(paths.agySettingsPath, paths.home, paths.pathEnv),
       ]);
 
       const liveItems = rawList.filter(
@@ -972,6 +986,8 @@ export function createAgentsTelemetrySource(
       }
 
       const procTable = await readProcTable();
+      const perTerminalTimeoutMs = Math.min(ctx.timeoutMs, 1_500);
+      let anyInspectTimedOut = false;
 
       const rawTerminals = (
         await Promise.all(
@@ -992,10 +1008,22 @@ export function createAgentsTelemetrySource(
             let statusState: string | null = inlineStatus;
 
             if (rootPid === undefined) {
-              const inspected = await inspectTerminal(terminal, {
-                signal: ctx.signal,
-                timeoutMs: Math.min(ctx.timeoutMs + 50, 1_500),
-              });
+              let inspected: LocalTerminalInspectResult | null;
+              if (customInspectTerminal) {
+                inspected = await customInspectTerminal(terminal, {
+                  signal: ctx.signal,
+                  timeoutMs: perTerminalTimeoutMs,
+                });
+              } else {
+                const outcome = await inspectLocalTerminalViaHc(ctx.hc, terminal, {
+                  signal: ctx.signal,
+                  timeoutMs: perTerminalTimeoutMs,
+                });
+                if (outcome.timedOut) {
+                  anyInspectTimedOut = true;
+                }
+                inspected = outcome.result;
+              }
               if (inspected) {
                 rootPid = inspected.pid;
                 foregroundPid = inspected.foregroundPid;
@@ -1014,7 +1042,7 @@ export function createAgentsTelemetrySource(
               return null;
             }
 
-            const telemetryFile = await readJsonFile(join(stateDir, `${terminal}.json`));
+            const telemetryFile = await readJsonFile(join(paths.stateDir, `${terminal}.json`));
 
             return {
               terminal,
@@ -1028,6 +1056,15 @@ export function createAgentsTelemetrySource(
           }),
         )
       ).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+      if (ctx.signal.aborted || (anyInspectTimedOut && perTerminalTimeoutMs >= ctx.timeoutMs)) {
+        return {
+          status: 'timeout',
+          reasonCode: TELEMETRY_REASON_CODES.TIMEOUT,
+          data: null,
+          node: localNodeLabel,
+        };
+      }
 
       const agents = normalizeAgentTelemetryEntries(
         {
@@ -1061,9 +1098,9 @@ export async function getAgentsStatus(
       ? { includeProcessIdentity: options.includeProcessIdentity }
       : {}),
     ...(options.localNodeName !== undefined ? { localNodeName: options.localNodeName } : {}),
+    ...(options.env !== undefined ? { env: options.env } : {}),
     ...(options.stateDir !== undefined ? { stateDir: options.stateDir } : {}),
     ...(options.homeDir !== undefined ? { homeDir: options.homeDir } : {}),
-    ...(options.hcBinary !== undefined ? { hcBinary: options.hcBinary } : {}),
     ...(options.localTerminalInspect !== undefined
       ? { localTerminalInspect: options.localTerminalInspect }
       : {}),
