@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Writes the latest measurement of the agent in this hc terminal, replacing the previous one:
+#   ${XDG_STATE_HOME:-~/.local/state}/kraal/telemetry/agents/<HC_TERMINAL_ID>.json   (mode 600)
+# Usage: kraal-telemetry-collect claude|agy   (status-line JSON on stdin; prints nothing, exits 0)
+# Called in the background by kraal-telemetry-statusline, which sets KRAAL_AGENT_PID/_START.
+#
+# Only the fields listed below are kept. The engines also send cwd, git data, session name, plan
+# and (agy) the account email: none of it is written.
+#
+# What the engines mean by "used_percentage":
+# - Claude: against the auto-compact point, so it is compactPercent. The point itself
+#   (compactAtTokens) is estimated from a rounded percentage: rough when the context is low.
+#   Some sessions report it against the full window instead: compactPercent is null for those.
+# - agy: against the full window, so it is windowPercent. Its compaction point is only known when
+#   AGY_CLI_AUTO_COMPACT_OVERRIDE is set (700000, 800K, 0.5M or 80%); else compactPercent is null.
+# Both engines send 0 tokens until the conversation gets its first answer after starting or being
+# resumed. That is "not measured yet", so tokens and percentages are written as null, never 0.
+set -uo pipefail
+umask 077
+
+engine="${1:-}"
+case "$engine" in claude|agy) ;; *) exit 0 ;; esac
+tid="${HC_TERMINAL_ID:-}"
+[[ "$tid" =~ ^[A-Za-z0-9_-]+$ ]] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+dir="${XDG_STATE_HOME:-$HOME/.local/state}/kraal/telemetry/agents"
+mkdir -p "$dir" 2>/dev/null || exit 0
+
+out="$(jq -c --arg engine "$engine" --arg tid "$tid" --argjson now "$(date +%s)" \
+      --arg pid "${KRAAL_AGENT_PID:-}" --arg start "${KRAAL_AGENT_START:-}" \
+      --arg override "${AGY_CLI_AUTO_COMPACT_OVERRIDE:-}" '
+  def num: if type == "number" then . elif type == "string" then (tonumber? // null) else null end;
+  def r1: if . == null then null else (. * 10 | round) / 10 end;
+  def iso: if . == null then null else todate end;
+  def pct($a; $b): if $a != null and $b != null and $b > 0 then ($a * 100 / $b | r1) else null end;
+  def suffixed($s; $mult): (rtrimstr($s) | tonumber? // null) | if . != null then . * $mult | round else null end;
+  (.context_window // {}) as $cw
+  | ($cw.context_window_size | num) as $size
+  | (($cw.total_input_tokens | num)
+     // (if $cw.current_usage != null then
+           ([$cw.current_usage.input_tokens, $cw.current_usage.cache_creation_input_tokens,
+             $cw.current_usage.cache_read_input_tokens] | map(num // 0) | add) else null end)
+     | if . == 0 then null else . end) as $used
+  | (if $used == null then null else ($cw.used_percentage | num) end) as $given
+  | (if $engine == "claude" then
+       (if $given != null and $given > 0 and $used != null then ($used * 100 / $given | round) else null end)
+     else
+       ($override | ascii_downcase | gsub(" "; ""))
+       | if . == "" then null
+         elif endswith("%") then (if $size != null then suffixed("%"; $size / 100) else null end)
+         elif endswith("k") then suffixed("k"; 1000)
+         elif endswith("m") then suffixed("m"; 1000000)
+         else (tonumber? // null) end
+     end) as $point
+  # Claude with a point at (almost) the whole window: the percentage is of the window, or it only
+  # compacts at the very end. The JSON does not say which, so the compaction point is unknown.
+  | (if $engine == "claude" and $point != null and $size != null and $point >= $size * 0.95
+     then null else $point end) as $compactAt
+  | {
+      schemaVersion: "1",
+      terminal: $tid,
+      engine: $engine,
+      pid: ($pid | num),
+      pidStartTicks: ($start | num),
+      sessionId: ((.session_id // .conversation_id // null)
+                  | if type == "string" and test("^[A-Za-z0-9_-]{8,80}$") then . else null end),
+      model: (.model.display_name // .model.id // null),
+      state: (.agent_state // null),
+      measuredAt: ($now | todate),
+      usedTokens: $used,
+      windowTokens: $size,
+      windowPercent: (if $engine == "agy" and $given != null then ($given | r1) else pct($used; $size) end),
+      compactPercent: (if $compactAt == null then null elif $engine == "claude" then ($given | r1) else pct($used; $compactAt) end),
+      compactAtTokens: $compactAt,
+      quota: (
+        if $engine == "claude" then
+          {"5h": .rate_limits.five_hour, "7d": .rate_limits.seven_day}
+          | with_entries(select(.value | type == "object")
+              | .value |= {usedPercent: (.used_percentage | num | r1), resetsAt: (.resets_at | num | iso)})
+        else
+          {"5h": .quota["gemini-5h"], "7d": .quota["gemini-weekly"]}
+          | with_entries(select(.value | type == "object")
+              | .value |= {
+                  usedPercent: ((.remaining_fraction | num) | if . == null then null else (1 - .) * 100 | r1 end),
+                  resetsAt: (.reset_time | if type == "string" then sub("\\.[0-9]+"; "") else null end)})
+        end)
+    }' 2>/dev/null)" || exit 0
+[ -n "$out" ] || exit 0
+
+tmp="$dir/.${tid}.$$"
+printf '%s\n' "$out" > "$tmp" 2>/dev/null && mv -f "$tmp" "$dir/${tid}.json" 2>/dev/null
+rm -f "$tmp" 2>/dev/null
+exit 0

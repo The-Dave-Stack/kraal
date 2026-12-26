@@ -76,6 +76,7 @@ interface MockFixture {
   binariesLaunchers: HcExecResult;
   shellNetwork: HcExecResult;
   operatorAuth: HcExecResult;
+  telemetryCollector: HcExecResult;
 }
 
 function createConnectedFixture(node = 'public-node-1'): MockFixture {
@@ -157,6 +158,7 @@ function createConnectedFixture(node = 'public-node-1'): MockFixture {
         'HARNESSES=agy',
       ].join('\n'),
     ),
+    telemetryCollector: ok(['TELEMETRY_CLAUDE=configured', 'TELEMETRY_AGY=absent'].join('\n')),
   };
 }
 
@@ -174,6 +176,7 @@ function createMockHc(fixture: MockFixture): HcRunner {
       if (script.includes('LAUNCHER_PROBE_RC')) return fixture.binariesLaunchers;
       if (script.includes('SHELL_INTERACTIVE')) return fixture.shellNetwork;
       if (script.includes('GH_STATUS_BEGIN')) return fixture.operatorAuth;
+      if (script.includes('TELEMETRY_%s')) return fixture.telemetryCollector;
       throw new Error(`Unexpected execOnNode args: ${JSON.stringify(args)}`);
     }),
   };
@@ -185,7 +188,7 @@ describe('runNodeChecks privacy sanitization across all 7 checks', () => {
     const report = await runNodeChecks('public-node-1', createMockHc(fixture));
 
     expect(report.overallStatus).toBe('pass');
-    expect(report.checks).toHaveLength(7);
+    expect(report.checks).toHaveLength(8);
     assertNoSensitiveLeak(report);
 
     const bins = findCheck(report, 'binaries-launchers');
@@ -249,6 +252,7 @@ describe('runNodeChecks privacy sanitization across all 7 checks', () => {
     fixture.binariesLaunchers = hcErrorPayload;
     fixture.shellNetwork = hcErrorPayload;
     fixture.operatorAuth = hcErrorPayload;
+    fixture.telemetryCollector = hcErrorPayload;
 
     const report = await runNodeChecks('public-node-1', createMockHc(fixture));
     assertNoSensitiveLeak(report);

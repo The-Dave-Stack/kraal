@@ -18,6 +18,7 @@ interface MockNodeFixture {
   binariesLaunchers?: HcExecResult;
   shellNetwork?: HcExecResult;
   operatorAuth?: HcExecResult;
+  telemetryCollector?: HcExecResult;
 }
 
 function ok(stdout: string, durationMs = 25): HcExecResult {
@@ -95,6 +96,7 @@ function createUbuntuVmFixture(node = 'vm-node-1'): Required<MockNodeFixture> {
         'HARNESSES=agy',
       ].join('\n'),
     ),
+    telemetryCollector: ok(['TELEMETRY_CLAUDE=configured', 'TELEMETRY_AGY=absent'].join('\n')),
   };
 }
 
@@ -162,6 +164,7 @@ function createMockHc(fixture: Required<MockNodeFixture>): HcRunner {
       if (script.includes('LAUNCHER_PROBE_RC')) return fixture.binariesLaunchers;
       if (script.includes('SHELL_INTERACTIVE')) return fixture.shellNetwork;
       if (script.includes('GH_STATUS_BEGIN')) return fixture.operatorAuth;
+      if (script.includes('TELEMETRY_%s')) return fixture.telemetryCollector;
       throw new Error(`Unexpected execOnNode args: ${JSON.stringify(args)}`);
     }),
   };
@@ -186,7 +189,7 @@ describe('runNodeChecks — host profiles', () => {
     expect(report.checkedAt).toBe('2026-12-25T12:00:00.000Z');
     expect(report.overallStatus).toBe('pass');
     expect(exitCodeForReport(report)).toBe(0);
-    expect(report.checks).toHaveLength(7);
+    expect(report.checks).toHaveLength(8);
 
     expect(findCheck(report, 'transport').status).toBe('pass');
     expect(findCheck(report, 'hc-internal').status).toBe('pass');
@@ -197,6 +200,7 @@ describe('runNodeChecks — host profiles', () => {
     expect(findCheck(report, 'binaries-launchers').status).toBe('pass');
     expect(findCheck(report, 'shell-network').status).toBe('pass');
     expect(findCheck(report, 'operator-auth').status).toBe('info');
+    expect(findCheck(report, 'telemetry-collector').status).toBe('pass');
   });
 
   it('passes a native Linux host profile (no AppArmor sysctl -> info, zsh login shell)', async () => {

@@ -164,6 +164,9 @@ function createHealthyMockHc(): HcRunner {
           ].join('\n') + '\n',
         );
       }
+      if (cmd.includes('TELEMETRY_%s')) {
+        return okExec('TELEMETRY_CLAUDE=configured\nTELEMETRY_AGY=absent\n');
+      }
       return okExec('');
     }),
   };
@@ -345,7 +348,7 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
     const checkPayload = JSON.parse(checkText) as NodeCheckReport;
     expect(checkPayload.node).toBe('lab-node-1');
     expect(checkPayload.overallStatus).toBe('pass');
-    expect(checkPayload.checks).toHaveLength(7);
+    expect(checkPayload.checks).toHaveLength(8);
   });
 
   it('returns isError=true when kraal_node_status reports hc error', async () => {

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Status-line command for Claude Code and Antigravity CLI (agy):
+#   statusLine.command = "<dir>/kraal-telemetry-statusline claude|agy"
+# 1. Hands the status-line JSON to kraal-telemetry-collect in the background.
+# 2. If the engine had a status line before, runs it with the same stdin and environment and
+#    returns its exit code. The previous command is kept verbatim in a plain-text file, so this
+#    step needs neither jq nor a parsable config, and runs even when the collector is broken.
+# 3. With no previous status line, prints a minimal one (needs jq; prints nothing without it).
+set -uo pipefail
+
+engine="${1:-}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+chain_file="${XDG_CONFIG_HOME:-$HOME/.config}/kraal/telemetry/chain.${engine}"
+IFS= read -r -d '' input || true # unlike $(cat), keeps trailing newlines
+
+# The agent is the nearest ancestor process with the engine's name. Looked up here, before
+# detaching: a detached process can lose its parents. Start time tells a reused pid apart.
+agent_pid="" agent_start=""
+find_agent() {
+  local p="$PPID" name ppid key value stat
+  while [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+    name="" ppid=""
+    while read -r key value; do
+      case "$key" in Name:) name="$value" ;; PPid:) ppid="$value"; break ;; esac
+    done < "/proc/$p/status" || return 0
+    if [ "$name" = "$engine" ]; then
+      stat="$(< "/proc/$p/stat")" || return 0
+      stat="${stat##*) }" # drop "pid (name) ": the name may contain spaces
+      # shellcheck disable=SC2086
+      set -- $stat
+      agent_pid="$p" agent_start="${20:-}" # field 22 of /proc/<pid>/stat
+      return 0
+    fi
+    p="$ppid"
+  done
+}
+
+case "$engine" in
+  claude|agy)
+    find_agent 2>/dev/null
+    ( printf '%s' "$input" | KRAAL_AGENT_PID="$agent_pid" KRAAL_AGENT_START="$agent_start" \
+        "$here/kraal-telemetry-collect" "$engine" ) >/dev/null 2>&1 &
+    ;;
+esac
+
+chain=""
+[ -r "$chain_file" ] && chain="$(< "$chain_file")"
+# Never chain ourselves (a hand-edited file could point back here).
+case "$chain" in *kraal-telemetry-statusline*) chain="" ;; esac
+if [ -n "$chain" ]; then
+  printf '%s' "$input" | bash -c "$chain"
+  exit "${PIPESTATUS[1]}"
+fi
+
+if command -v jq >/dev/null 2>&1; then
+  printf '%s' "$input" | jq -r '
+    (.context_window.used_percentage | if type == "number" then . else null end) as $pct
+    | [ (.model.display_name // empty), (if $pct != null then "ctx \($pct | round)%" else empty end) ]
+    | join(" · ")' 2>/dev/null
+fi
+exit 0

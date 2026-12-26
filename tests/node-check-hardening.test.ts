@@ -26,6 +26,7 @@ interface MockNodeFixture {
   binariesLaunchers: HcExecResult;
   shellNetwork: HcExecResult;
   operatorAuth: HcExecResult;
+  telemetryCollector: HcExecResult;
 }
 
 function ok(stdout: string, durationMs = 20): HcExecResult {
@@ -106,6 +107,7 @@ function createBaseFixture(node = 'vm-node-1'): MockNodeFixture {
         'HARNESSES=agy',
       ].join('\n'),
     ),
+    telemetryCollector: ok(['TELEMETRY_CLAUDE=configured', 'TELEMETRY_AGY=absent'].join('\n')),
   };
 }
 
@@ -123,6 +125,7 @@ function createMockHc(fixture: MockNodeFixture): HcRunner {
       if (script.includes('LAUNCHER_PROBE_RC')) return fixture.binariesLaunchers;
       if (script.includes('SHELL_INTERACTIVE')) return fixture.shellNetwork;
       if (script.includes('GH_STATUS_BEGIN')) return fixture.operatorAuth;
+      if (script.includes('TELEMETRY_%s')) return fixture.telemetryCollector;
       throw new Error(`Unexpected execOnNode args: ${JSON.stringify(args)}`);
     }),
   };
