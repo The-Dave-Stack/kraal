@@ -52,6 +52,7 @@ export type CheckReasonCode = KnownCheckReasonCode | (string & {});
 export const NODE_STATUS_REASON_CODES = {
   ONLINE: 'NODE_ONLINE',
   OFFLINE: 'NODE_OFFLINE',
+  NOT_IN_HC: 'NODE_NOT_IN_HC',
   DEGRADED: 'NODE_DEGRADED',
   UNKNOWN: 'NODE_UNKNOWN',
   TIMEOUT: 'STATUS_TIMEOUT',

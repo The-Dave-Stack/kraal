@@ -1,4 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run.js';
 import type { CliIo, McpHandler, NodeCheckHandler, NodeStatusHandler } from '../src/cli/run.js';
@@ -36,6 +39,32 @@ function okExec(stdout: string, durationMs = 20): HcExecResult {
 }
 
 describe('runCli', () => {
+  const tempDirs: string[] = [];
+  const originalNodesFile = process.env['KRAAL_NODES_FILE'];
+
+  function setTempNodesRegistry(names: string[]): string {
+    const dir = mkdtempSync(join(tmpdir(), 'kraal-cli-nodes-'));
+    tempDirs.push(dir);
+    const file = join(dir, 'nodes.json');
+    writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: '1', nodes: names.map((name) => ({ name })) }),
+      'utf8',
+    );
+    process.env['KRAAL_NODES_FILE'] = file;
+    return file;
+  }
+
+  afterEach(() => {
+    if (originalNodesFile === undefined) {
+      delete process.env['KRAAL_NODES_FILE'];
+    } else {
+      process.env['KRAAL_NODES_FILE'] = originalNodesFile;
+    }
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+  });
   it.each([{ argv: ['--help'] }, { argv: ['-h'] }, { argv: [] }])(
     'prints root help and exits 0 for $argv',
     async ({ argv }) => {
@@ -181,6 +210,7 @@ describe('runCli', () => {
   );
 
   it('runs default node status handler with --json and exits 0 on empty fleet', async () => {
+    setTempNodesRegistry([]);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => okExec(JSON.stringify({ machines: [] }))),
@@ -199,6 +229,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler in human mode and exits 0', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () =>
@@ -220,6 +251,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler and exits 1 with structured JSON error when hc fails', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => ({
@@ -242,6 +274,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler in human mode and writes error to stderr with exit 1 when hc fails', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => okExec('not-json')),

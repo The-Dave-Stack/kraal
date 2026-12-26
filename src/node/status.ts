@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks';
 import { detectHcError, parseMachineList } from '../hc/protocol.js';
 import type { HcMachine } from '../hc/protocol.js';
 import type { HcExecResult, HcRunner } from '../hc/runner.js';
+import { loadNodeRegistry, validateNodeRegistry } from './registry.js';
 import { sanitizeToken } from './sanitize.js';
 import {
   DEFAULT_PER_NODE_TIMEOUT_MS,
@@ -89,6 +90,16 @@ function isMissingHcBinary(res: HcExecResult): boolean {
   return res.exitCode === 127 || /\bENOENT\b/.test(res.stderr);
 }
 
+function isAbortLikeError(err: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) {
+    return true;
+  }
+  if (err instanceof Error) {
+    return err.name === 'AbortError' || (err as NodeJS.ErrnoException).code === 'ABORT_ERR';
+  }
+  return false;
+}
+
 async function probeMachine(
   machine: HcMachine,
   hc: HcRunner,
@@ -150,7 +161,14 @@ async function probeMachine(
       timeoutMs: nodeBudgetMs,
       signal: nodeController.signal,
     });
-  } catch {
+  } catch (err) {
+    if (isAbortLikeError(err, nodeController.signal)) {
+      return {
+        ...base,
+        status: 'timeout',
+        reasonCode: NODE_STATUS_REASON_CODES.TIMEOUT,
+      };
+    }
     return {
       ...base,
       status: 'degraded',
@@ -233,6 +251,22 @@ export async function getNodesStatus(
     );
   }
 
+  const registryResult =
+    options.registry !== undefined
+      ? validateNodeRegistry(options.registry)
+      : await loadNodeRegistry(
+          options.nodesFile !== undefined ? { nodesFile: options.nodesFile } : {},
+        );
+  if (!registryResult.ok) {
+    return buildErrorResult(
+      registryResult.error.code,
+      registryResult.error.message,
+      checkedAt,
+      startedAt,
+    );
+  }
+  const registeredNodes = registryResult.registry.nodes;
+
   const totalController = new AbortController();
   const onCallerAbort = () => {
     totalController.abort(options.signal?.reason);
@@ -250,7 +284,15 @@ export async function getNodesStatus(
         timeoutMs: totalTimeoutMs,
         signal: totalController.signal,
       });
-    } catch {
+    } catch (err) {
+      if (isAbortLikeError(err, totalController.signal)) {
+        return buildErrorResult(
+          NODE_STATUS_ERROR_CODES.STATUS_TIMEOUT,
+          'Timed out while listing nodes via hc.',
+          checkedAt,
+          startedAt,
+        );
+      }
       return buildErrorResult(
         NODE_STATUS_ERROR_CODES.HC_EXEC_FAILED,
         'Failed to invoke hc machine ls.',
@@ -307,7 +349,7 @@ export async function getNodesStatus(
       );
     }
 
-    if (parsed.machines.length === 0) {
+    if (registeredNodes.length === 0) {
       return {
         ok: true,
         schemaVersion: NODE_STATUS_SCHEMA_VERSION,
@@ -317,10 +359,25 @@ export async function getNodesStatus(
       };
     }
 
+    const hcMachinesByName = new Map<string, HcMachine>();
+    for (const machine of parsed.machines) {
+      if (typeof machine.name === 'string' && machine.name.length > 0) {
+        hcMachinesByName.set(machine.name, machine);
+      }
+    }
+
     const nodes = await Promise.all(
-      parsed.machines.map((machine) =>
-        probeMachine(machine, hc, perNodeTimeoutMs, totalDeadlineMs, totalController.signal),
-      ),
+      registeredNodes.map((registered): Promise<NodeStatusEntry> => {
+        const machine = hcMachinesByName.get(registered.name);
+        if (!machine) {
+          return Promise.resolve({
+            name: registered.name,
+            status: 'offline',
+            reasonCode: NODE_STATUS_REASON_CODES.NOT_IN_HC,
+          });
+        }
+        return probeMachine(machine, hc, perNodeTimeoutMs, totalDeadlineMs, totalController.signal);
+      }),
     );
 
     return {

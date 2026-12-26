@@ -22,6 +22,10 @@
       "types": "./dist/node/index.d.ts",
       "default": "./dist/node/index.js"
     },
+    "./telemetry": {
+      "types": "./dist/telemetry/index.d.ts",
+      "default": "./dist/telemetry/index.js"
+    },
     "./cli": {
       "types": "./dist/cli/run.d.ts",
       "default": "./dist/cli/run.js"

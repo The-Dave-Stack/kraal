@@ -186,11 +186,33 @@ function extractTextContent(result: { content?: unknown }): string {
 
 describe('Kraal read-only MCP server (InMemoryTransport)', () => {
   const cleanups: Array<() => Promise<void>> = [];
+  const tempDirs: string[] = [];
+  const originalNodesFile = process.env['KRAAL_NODES_FILE'];
+
+  function setTempNodesRegistry(names: string[]): void {
+    const dir = mkdtempSync(join(tmpdir(), 'kraal-mcp-nodes-'));
+    tempDirs.push(dir);
+    const file = join(dir, 'nodes.json');
+    writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: '1', nodes: names.map((name) => ({ name })) }),
+      'utf8',
+    );
+    process.env['KRAAL_NODES_FILE'] = file;
+  }
 
   afterEach(async () => {
+    if (originalNodesFile === undefined) {
+      delete process.env['KRAAL_NODES_FILE'];
+    } else {
+      process.env['KRAAL_NODES_FILE'] = originalNodesFile;
+    }
     while (cleanups.length > 0) {
       const fn = cleanups.pop()!;
       await fn();
+    }
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
   });
 
@@ -293,6 +315,7 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
   });
 
   it('returns structured node status and node check results with zero private leakage', async () => {
+    setTempNodesRegistry(['lab-node-1']);
     const hc = createHealthyMockHc();
     const client = await connectClient(hc);
 
@@ -326,6 +349,7 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
   });
 
   it('returns isError=true when kraal_node_status reports hc error', async () => {
+    setTempNodesRegistry(['lab-node-1']);
     const hc: HcRunner = {
       machineLs: vi.fn(async () => ({
         stdout: '',
@@ -355,6 +379,7 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
   });
 
   it('sanitizes unexpected exceptions thrown by hc runner without leaking private data', async () => {
+    setTempNodesRegistry(['lab-node-1']);
     const secretError = new Error(
       'boom ssh -i /home/synthetic-user/.ssh/id_ed25519 -p 2222 synthetic-user@198.51.100.42 github_pat_SYNTHETIC_SECRET_1234567890',
     );
@@ -518,6 +543,13 @@ process.exit(1);
     writeFileSync(stubScript, scriptContent, 'utf8');
     chmodSync(stubScript, 0o755);
 
+    const nodesFile = join(stubDir, 'nodes.json');
+    writeFileSync(
+      nodesFile,
+      JSON.stringify({ schemaVersion: '1', nodes: [{ name: 'lab-node-1' }] }),
+      'utf8',
+    );
+
     const env: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (v !== undefined) {
@@ -525,6 +557,7 @@ process.exit(1);
       }
     }
     env['PATH'] = `${stubDir}:${process.env['PATH'] ?? ''}`;
+    env['KRAAL_NODES_FILE'] = nodesFile;
 
     return { stubDir, logFile, env };
   }
