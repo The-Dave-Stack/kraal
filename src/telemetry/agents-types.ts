@@ -94,12 +94,12 @@ export interface AgentsTelemetrySourceOptions {
   includeProcessIdentity?: boolean;
   /** Optional local node label override for `--local` mode (default: `"local"`). */
   localNodeName?: string;
+  /** Environment variables map for local path/collector resolution (defaults to `process.env`). */
+  env?: NodeJS.ProcessEnv;
   /** Optional override for local telemetry directory (tests). */
   stateDir?: string;
   /** Optional override for user home directory when checking collector config (tests). */
   homeDir?: string;
-  /** Optional override for `hc` binary when inspecting local terminals (tests). */
-  hcBinary?: string;
   /** Optional override for local `hc get <addr> --json` inspection (tests). */
   localTerminalInspect?: LocalTerminalInspectFn;
   /** Optional override for local `/proc` process snapshot (tests). */
