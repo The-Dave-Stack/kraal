@@ -9,7 +9,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,15 +51,43 @@ const SENSITIVE_SENTINELS = [
 const SYNTHETIC_SESSION_ID = 'sess_synthetic_secret_0123456789';
 const SYNTHETIC_REMOTE_PID = 424242;
 
-function readProcStartTicks(pid: number): number {
-  const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-  const rp = stat.lastIndexOf(')');
-  const rest = stat.slice(rp + 2).split(' ');
-  const ticks = Number(rest[19]);
-  if (!Number.isSafeInteger(ticks) || ticks <= 0) {
-    throw new Error(`Failed to parse startTicks for pid ${pid}: ${stat}`);
+async function waitForLiveProc(
+  child: ChildProcess,
+  expectedComm: string,
+  timeoutMs = 5_000,
+): Promise<{ pid: number; startTicks: number }> {
+  const pid = child.pid;
+  if (pid === undefined) {
+    throw new Error('Spawned child process has no pid');
   }
-  return ticks;
+  const deadline = Date.now() + timeoutMs;
+  let lastComm = '';
+  while (Date.now() <= deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Child process ${pid} exited early with code ${child.exitCode}`);
+    }
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const lp = stat.indexOf('(');
+      const rp = stat.lastIndexOf(')');
+      if (lp >= 0 && rp > lp) {
+        lastComm = stat.slice(lp + 1, rp);
+        if (lastComm === expectedComm) {
+          const rest = stat.slice(rp + 2).split(' ');
+          const ticks = Number(rest[19]);
+          if (Number.isSafeInteger(ticks) && ticks > 0) {
+            return { pid, startTicks: ticks };
+          }
+        }
+      }
+    } catch {
+      // retry until proc entry settles or deadline expires
+    }
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+  }
+  throw new Error(
+    `Timed out waiting for pid ${pid} comm="${expectedComm}" (last comm="${lastComm}")`,
+  );
 }
 
 function newestMtimeMs(targetPath: string): number {
@@ -294,9 +321,15 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
     while (spawnedChildren.length > 0) {
       const child = spawnedChildren.pop()!;
       try {
-        child.kill('SIGKILL');
+        if (child.pid !== undefined) {
+          process.kill(-child.pid, 'SIGKILL');
+        }
       } catch {
-        // already exited
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // already exited
+        }
       }
     }
     while (cleanups.length > 0) {
@@ -477,12 +510,11 @@ describe('Kraal read-only MCP server (InMemoryTransport)', () => {
     mkdirSync(telemetryDir, { recursive: true });
 
     const fakeClaudePath = join(agentBinDir, 'claude');
-    symlinkSync('/bin/sleep', fakeClaudePath);
-    const child = spawn(fakeClaudePath, ['30'], { stdio: 'ignore' });
+    writeFileSync(fakeClaudePath, '#!/bin/sh\nsleep 30\n', 'utf8');
+    chmodSync(fakeClaudePath, 0o755);
+    const child = spawn(fakeClaudePath, [], { detached: true, stdio: 'ignore' });
     spawnedChildren.push(child);
-    expect(child.pid).toBeDefined();
-    const childPid = child.pid!;
-    const startTicks = readProcStartTicks(childPid);
+    const { pid: childPid, startTicks } = await waitForLiveProc(child, 'claude');
 
     writeFileSync(
       join(telemetryDir, 't01.json'),
