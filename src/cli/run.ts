@@ -11,9 +11,18 @@ import {
   formatNodesStatusTable,
 } from '../node/status-format.js';
 import { DEFAULT_PER_NODE_TIMEOUT_MS } from '../node/status-types.js';
+import {
+  exitCodeForAgentsStatus,
+  formatAgentsStatusJson,
+  formatAgentsStatusTable,
+} from '../telemetry/agents-format.js';
+import { getAgentsStatus } from '../telemetry/sources/agents.js';
+import { TELEMETRY_DEFAULT_PER_NODE_TIMEOUT_MS } from '../telemetry/types.js';
+import { registerAgentCommand } from './commands/agent.js';
 import { registerMcpCommand } from './commands/mcp.js';
 import { registerNodeCommand } from './commands/node.js';
 import type {
+  AgentStatusHandler,
   CliDeps,
   CliIo,
   CliRuntime,
@@ -24,6 +33,9 @@ import type {
 import { getPackageVersion } from './version.js';
 
 export type {
+  AgentStatusContext,
+  AgentStatusHandler,
+  AgentStatusOptions,
   CliDeps,
   CliIo,
   CliRuntime,
@@ -72,6 +84,26 @@ const defaultNodeStatusHandler: NodeStatusHandler = async (options, { hc, io }) 
   return exitCodeForNodesStatus(result);
 };
 
+const defaultAgentStatusHandler: AgentStatusHandler = async (options, { hc, io }) => {
+  const result = await getAgentsStatus(hc, {
+    local: options.local,
+    ...(options.timeoutMs !== undefined
+      ? {
+          totalTimeoutMs: options.timeoutMs,
+          perNodeTimeoutMs: Math.min(TELEMETRY_DEFAULT_PER_NODE_TIMEOUT_MS, options.timeoutMs),
+        }
+      : {}),
+  });
+  if (options.json) {
+    io.stdout(formatAgentsStatusJson(result));
+  } else if (result.ok) {
+    io.stdout(formatAgentsStatusTable(result));
+  } else {
+    io.stderr(formatAgentsStatusTable(result));
+  }
+  return exitCodeForAgentsStatus(result);
+};
+
 const defaultMcpHandler: McpHandler = async ({ hc, version }) => {
   const handle = await startKraalMcpStdioServer({ hc, version });
   await handle.closed;
@@ -107,7 +139,7 @@ export function createCliProgram(runtime: CliRuntime): Command {
     .allowExcessArguments(false)
     .addHelpText(
       'after',
-      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n  kraalctl mcp\n',
+      '\nExamples:\n  kraalctl node check <node> [--json]\n  kraalctl node status [--json] [--timeout <ms>]\n  kraalctl agent status [--json] [--local] [--timeout <ms>]\n  kraalctl mcp\n',
     )
     .on('option:V', () => {
       runtime.io.stdout(`${runtime.version}\n`);
@@ -115,6 +147,7 @@ export function createCliProgram(runtime: CliRuntime): Command {
     });
 
   registerNodeCommand(program, runtime);
+  registerAgentCommand(program, runtime);
   registerMcpCommand(program, runtime);
   configureCommandTree(program, runtime.io);
 
@@ -127,6 +160,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
   const hc = deps.hc ?? createHcRunner();
   const nodeCheckHandler = deps.nodeCheckHandler ?? defaultNodeCheckHandler;
   const nodeStatusHandler = deps.nodeStatusHandler ?? defaultNodeStatusHandler;
+  const agentStatusHandler = deps.agentStatusHandler ?? defaultAgentStatusHandler;
   const mcpHandler = deps.mcpHandler ?? defaultMcpHandler;
 
   let exitCode = 0;
@@ -136,6 +170,7 @@ export async function runCli(argv: readonly string[], deps: CliDeps = {}): Promi
     hc,
     nodeCheckHandler,
     nodeStatusHandler,
+    agentStatusHandler,
     mcpHandler,
     setExitCode: (code: number) => {
       exitCode = code;
