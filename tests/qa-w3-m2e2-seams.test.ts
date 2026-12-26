@@ -242,6 +242,11 @@ if (args[0] === 'exec') {
     process.exit(0);
   }
 
+  if (script.includes('TELEMETRY_%s')) {
+    process.stdout.write('TELEMETRY_CLAUDE=configured\\nTELEMETRY_AGY=absent\\n');
+    process.exit(0);
+  }
+
   process.stderr.write('unexpected stub hc exec: ' + args.join(' ') + '\\n');
   process.exit(2);
 }
@@ -384,8 +389,8 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
           assertNoSensitiveLeak(cliCheckRaw);
           const cliCheck = JSON.parse(cliCheckRaw) as NodeCheckReport;
 
-          expect(mcpCheck.checks.length).toBe(7);
-          expect(cliCheck.checks.length).toBe(7);
+          expect(mcpCheck.checks.length).toBe(8);
+          expect(cliCheck.checks.length).toBe(8);
           expect(mcpCheck.node).toBe(cliCheck.node);
           expect(mcpCheck.overallStatus).toBe(cliCheck.overallStatus);
           expect(normalizeCheckTiming(mcpCheck.checks)).toEqual(

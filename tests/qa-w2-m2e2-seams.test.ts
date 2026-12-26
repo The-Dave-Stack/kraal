@@ -361,6 +361,10 @@ if (args[0] === 'exec') {
     );
     process.exit(0);
   }
+  if (script.includes('TELEMETRY_%s')) {
+    process.stdout.write('TELEMETRY_CLAUDE=configured\\nTELEMETRY_AGY=absent\\n');
+    process.exit(0);
+  }
 
   process.stderr.write('unexpected fake hc exec: ' + args.join(' ') + '\\n');
   process.exit(2);
@@ -597,7 +601,7 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
         expect(report.overallStatus).toBe('fail');
         expect(Number.isNaN(Date.parse(report.checkedAt))).toBe(false);
         expect(typeof report.durationMs).toBe('number');
-        expect(report.checks).toHaveLength(7);
+        expect(report.checks).toHaveLength(8);
         for (const c of report.checks) {
           expect(typeof c.id).toBe('string');
           expect(typeof c.name).toBe('string');

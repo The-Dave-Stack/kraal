@@ -134,7 +134,7 @@ describe('runCli', () => {
     const report = JSON.parse(capture.stdout()) as NodeCheckReport;
     expect(report.node).toBe('node-1');
     expect(report.overallStatus).toBe('fail');
-    expect(report.checks).toHaveLength(7);
+    expect(report.checks).toHaveLength(8);
     expect(report.checks[0]?.id).toBe('transport');
     expect(report.checks[0]?.status).toBe('fail');
     expect(hc.execOnNode).not.toHaveBeenCalled();
