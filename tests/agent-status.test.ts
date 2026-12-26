@@ -1495,4 +1495,176 @@ describe('agents telemetry source and getAgentsStatus', () => {
       usedTokens: null,
     });
   });
+
+  it('treats statusLine.enabled === false as NO_COLLECTOR and reads default ~/.gemini/antigravity-cli/settings.json in local and remote modes', async () => {
+    const dir = makeTempDir('kraal-agents-agy-enabled-');
+    const homeDir = join(dir, 'home');
+    const agyDir = join(homeDir, '.gemini', 'antigravity-cli');
+    const binDir = join(dir, 'bin');
+    mkdirSync(agyDir, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+
+    const validScript = join(binDir, 'kraal-telemetry-statusline');
+    writeFileSync(validScript, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(validScript, 0o755);
+
+    const fakeHcBin = join(binDir, 'hc');
+    writeFileSync(fakeHcBin, '#!/bin/sh\nprintf \'{"terminals":[]}\\n\'\n', 'utf8');
+    chmodSync(fakeHcBin, 0o755);
+
+    const agySettings = join(agyDir, 'settings.json');
+    const procTable = new Map<number, LocalProcInfo>([
+      [7300, { pid: 7300, comm: 'zsh', ppid: 1, startTicks: 223000 }],
+      [7301, { pid: 7301, comm: 'agy', ppid: 7300, startTicks: 223001 }],
+    ]);
+    const hc: HcRunner = {
+      machineLs: vi.fn(),
+      execOnNode: vi.fn(),
+      terminalLs: vi.fn(async () =>
+        okExec(JSON.stringify({ terminals: [{ address: 't3', state: 'live', pid: 7300 }] })),
+      ),
+    };
+
+    const runRemoteProbe = async (): Promise<RawNodeAgentsProbePayload> => {
+      const probeEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        HOME: homeDir,
+        PATH: `${binDir}:${process.env['PATH'] ?? ''}`,
+      };
+      delete probeEnv['AGY_CONFIG_DIR'];
+      delete probeEnv['CLAUDE_CONFIG_DIR'];
+      const raw = await new Promise<string>((resolveOut, rejectOut) => {
+        const child = spawn('sh', ['-c', REMOTE_AGENTS_PROBE_SCRIPT], {
+          env: probeEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (d: Buffer) => {
+          out += d.toString('utf8');
+        });
+        child.stderr.on('data', (d: Buffer) => {
+          err += d.toString('utf8');
+        });
+        child.on('close', (code) => {
+          if (code === 0) resolveOut(out);
+          else rejectOut(new Error(`remote probe exited ${code}: ${err}`));
+        });
+      });
+      return JSON.parse(raw.trim()) as RawNodeAgentsProbePayload;
+    };
+
+    // statusLine.enabled === false -> NO_COLLECTOR locally and collectorConfigured.agy === false remotely
+    writeFileSync(
+      agySettings,
+      JSON.stringify({
+        statusLine: { type: 'command', command: `${validScript} agy`, enabled: false },
+      }),
+    );
+
+    const disabledLocal = await getAgentsStatus(hc, {
+      local: true,
+      env: { HOME: homeDir, PATH: binDir },
+      readLocalProcTable: async () => procTable,
+      now: fixedNow,
+    });
+    expect(disabledLocal.ok).toBe(true);
+    if (!disabledLocal.ok) throw new Error('Expected ok');
+    expect(disabledLocal.nodes[0]?.data?.agents[0]).toMatchObject({
+      engine: 'agy',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NO_COLLECTOR,
+    });
+    expect((await runRemoteProbe()).collectorConfigured).toEqual({ claude: false, agy: false });
+
+    // statusLine.enabled === true -> NOT_YET_MEASURED locally and collectorConfigured.agy === true remotely
+    writeFileSync(
+      agySettings,
+      JSON.stringify({
+        statusLine: { type: 'command', command: `${validScript} agy`, enabled: true },
+      }),
+    );
+
+    const enabledLocal = await getAgentsStatus(hc, {
+      local: true,
+      env: { HOME: homeDir, PATH: binDir },
+      readLocalProcTable: async () => procTable,
+      now: fixedNow,
+    });
+    expect(enabledLocal.ok).toBe(true);
+    if (!enabledLocal.ok) throw new Error('Expected ok');
+    expect(enabledLocal.nodes[0]?.data?.agents[0]).toMatchObject({
+      engine: 'agy',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED,
+    });
+    expect((await runRemoteProbe()).collectorConfigured).toEqual({ claude: false, agy: true });
+  });
+
+  it('emits NOT_YET_MEASURED (not NO_COLLECTOR) when a matching telemetry file exists with 0/null tokens even if global settings.json does not configure the hook', () => {
+    const entries = normalizeAgentTelemetryEntries(
+      {
+        collectorConfigured: { claude: false, agy: false },
+        terminals: [
+          {
+            terminal: 't50',
+            state: 'live',
+            engine: 'claude',
+            pid: 8101,
+            pidStartTicks: 444001,
+            hcStatusState: 'idle',
+            telemetryFile: {
+              terminal: 't50',
+              engine: 'claude',
+              pid: 8101,
+              pidStartTicks: 444001,
+              usedTokens: 0,
+              windowTokens: 200000,
+              windowPercent: 0,
+              compactPercent: 0,
+              measuredAt: '2026-12-26T15:00:00Z',
+            },
+          },
+          {
+            terminal: 't51',
+            state: 'live',
+            engine: 'agy',
+            pid: 8102,
+            pidStartTicks: 444002,
+            hcStatusState: 'working',
+            telemetryFile: {
+              terminal: 't51',
+              engine: 'agy',
+              pid: 8102,
+              pidStartTicks: 444002,
+              usedTokens: null,
+              windowTokens: 1000000,
+              windowPercent: null,
+              compactPercent: null,
+              measuredAt: '2026-12-26T15:00:00Z',
+            },
+          },
+        ],
+      },
+      { nodePrefix: 'vm-1', includeProcessIdentity: true },
+    );
+
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      terminal: 't50',
+      engine: 'claude',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED,
+      usedTokens: null,
+      windowPercent: null,
+      compactPercent: null,
+      measuredAt: null,
+    });
+    expect(entries[1]).toMatchObject({
+      terminal: 't51',
+      engine: 'agy',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED,
+      usedTokens: null,
+      windowPercent: null,
+      compactPercent: null,
+      measuredAt: null,
+    });
+  });
 });

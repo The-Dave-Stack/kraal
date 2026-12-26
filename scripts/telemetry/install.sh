@@ -29,7 +29,7 @@ Options:
 
 Environment overrides:
   CLAUDE_CONFIG_DIR         Claude config dir (default: ~/.claude)
-  AGY_CONFIG_DIR            Antigravity CLI config dir (default: ~/.gemini/config)
+  AGY_CONFIG_DIR            Antigravity CLI config dir (default: ~/.gemini/antigravity-cli)
   KRAAL_TELEMETRY_BIN_DIR   Collector install directory
   XDG_CONFIG_HOME           Base directory for chain.<engine> files
   XDG_DATA_HOME             Base directory for default collector bin dir
@@ -80,7 +80,7 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 claude_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-agy_dir="${AGY_CONFIG_DIR:-$HOME/.gemini/config}"
+agy_dir="${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}"
 chain_dir="${XDG_CONFIG_HOME:-$HOME/.config}/kraal/telemetry"
 
 engines=()
@@ -119,24 +119,43 @@ validate_settings_file() {
   fi
 }
 
+resolve_symlink_target() {
+  local path="$1"
+  local resolved=""
+  if [ -L "$path" ]; then
+    if command -v readlink >/dev/null 2>&1; then
+      resolved="$(readlink -f "$path" 2>/dev/null || true)"
+    fi
+    if [ -z "$resolved" ] && command -v realpath >/dev/null 2>&1; then
+      resolved="$(realpath "$path" 2>/dev/null || true)"
+    fi
+    if [ -n "$resolved" ]; then
+      printf '%s' "$resolved"
+      return 0
+    fi
+  fi
+  printf '%s' "$path"
+}
+
 write_file_atomic() {
   local dest="$1"
   local content="$2"
   local mode_override="${3:-}"
-  local dir tmp orig_mode=""
-  dir="$(dirname "$dest")"
+  local target dir tmp orig_mode=""
+  target="$(resolve_symlink_target "$dest")"
+  dir="$(dirname "$target")"
   mkdir -p "$dir"
-  if [ -f "$dest" ] && [ -z "$mode_override" ]; then
-    orig_mode="$(stat -c '%a' "$dest" 2>/dev/null || stat -f '%Lp' "$dest" 2>/dev/null || true)"
+  if [ -f "$target" ] && [ -z "$mode_override" ]; then
+    orig_mode="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target" 2>/dev/null || true)"
   fi
-  tmp="$(mktemp "${dest}.tmp.XXXXXX")"
+  tmp="$(mktemp "${target}.tmp.XXXXXX")"
   printf '%s\n' "$content" > "$tmp"
   if [ -n "$mode_override" ]; then
     chmod "$mode_override" "$tmp"
   elif [ -n "$orig_mode" ]; then
     chmod "$orig_mode" "$tmp" 2>/dev/null || true
   fi
-  mv -f "$tmp" "$dest"
+  mv -f "$tmp" "$target"
 }
 
 install_binaries() {
@@ -177,9 +196,10 @@ extract_statusline_command() {
 
 install_engine() {
   local engine="$1"
-  local settings_file chain_file existing_cmd target_cmd updated
+  local settings_file chain_file prev_sl_file existing_cmd target_cmd updated
   settings_file="$(settings_path_for "$engine")"
   chain_file="$chain_dir/chain.${engine}"
+  prev_sl_file="$chain_dir/prev-statusline.${engine}.json"
   target_cmd="$bin_dir/kraal-telemetry-statusline $engine"
 
   existing_cmd="$(extract_statusline_command "$settings_file")"
@@ -187,20 +207,33 @@ install_engine() {
   if [ -n "$existing_cmd" ]; then
     case "$existing_cmd" in
       *kraal-telemetry-statusline*)
-        # Already pointing to Kraal's wrapper: preserve existing chain file untouched.
+        # Already pointing to Kraal's wrapper: preserve existing chain files untouched.
         ;;
       *)
         write_file_atomic "$chain_file" "$existing_cmd" 0600
+        if [ -f "$settings_file" ]; then
+          write_file_atomic "$prev_sl_file" "$(jq -c '.statusLine' "$settings_file")" 0600
+        fi
         ;;
     esac
   fi
 
-  if [ -f "$settings_file" ]; then
-    updated="$(jq --arg cmd "$target_cmd" '
-      .statusLine = ((.statusLine | if type == "object" then . else {} end) + {type: "command", command: $cmd})
-    ' "$settings_file")"
+  if [ "$engine" = "agy" ]; then
+    if [ -f "$settings_file" ]; then
+      updated="$(jq --arg cmd "$target_cmd" '
+        .statusLine = ((.statusLine | if type == "object" then . else {} end) + {type: "command", command: $cmd, enabled: true})
+      ' "$settings_file")"
+    else
+      updated="$(jq -n --arg cmd "$target_cmd" '{statusLine: {type: "command", command: $cmd, enabled: true}}')"
+    fi
   else
-    updated="$(jq -n --arg cmd "$target_cmd" '{statusLine: {type: "command", command: $cmd}}')"
+    if [ -f "$settings_file" ]; then
+      updated="$(jq --arg cmd "$target_cmd" '
+        .statusLine = ((.statusLine | if type == "object" then . else {} end) + {type: "command", command: $cmd})
+      ' "$settings_file")"
+    else
+      updated="$(jq -n --arg cmd "$target_cmd" '{statusLine: {type: "command", command: $cmd}}')"
+    fi
   fi
 
   write_file_atomic "$settings_file" "$updated"
@@ -208,9 +241,10 @@ install_engine() {
 
 uninstall_engine() {
   local engine="$1"
-  local settings_file chain_file existing_cmd prev_cmd updated
+  local settings_file chain_file prev_sl_file existing_cmd prev_cmd updated
   settings_file="$(settings_path_for "$engine")"
   chain_file="$chain_dir/chain.${engine}"
+  prev_sl_file="$chain_dir/prev-statusline.${engine}.json"
 
   [ -f "$settings_file" ] || return 0
 
@@ -231,7 +265,9 @@ uninstall_engine() {
     esac
   fi
 
-  if [ -n "$prev_cmd" ]; then
+  if [ -n "$prev_cmd" ] && [ -r "$prev_sl_file" ] && jq -e '.' "$prev_sl_file" >/dev/null 2>&1; then
+    updated="$(jq --slurpfile prev "$prev_sl_file" '.statusLine = $prev[0]' "$settings_file")"
+  elif [ -n "$prev_cmd" ]; then
     updated="$(jq --arg cmd "$prev_cmd" '
       .statusLine = ((.statusLine | if type == "object" then . else {} end) + {type: "command", command: $cmd})
     ' "$settings_file")"
@@ -240,7 +276,7 @@ uninstall_engine() {
   fi
 
   write_file_atomic "$settings_file" "$updated"
-  rm -f "$chain_file"
+  rm -f "$chain_file" "$prev_sl_file"
 }
 
 # Validate all target settings.json files before mutating anything.

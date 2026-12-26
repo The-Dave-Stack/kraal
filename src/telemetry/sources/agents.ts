@@ -96,7 +96,7 @@ export const REMOTE_AGENTS_PROBE_SCRIPT = [
   '  const j = readJson(p);',
   '  if (!j || typeof j !== "object" || Array.isArray(j)) return false;',
   '  const sl = j.statusLine;',
-  '  const cmd = typeof sl === "string" ? sl : (sl && typeof sl === "object" && typeof sl.command === "string" ? sl.command : null);',
+  '  const cmd = typeof sl === "string" ? sl : (sl && typeof sl === "object" && sl.enabled !== false && typeof sl.command === "string" ? sl.command : null);',
   '  if (typeof cmd !== "string" || !cmd.includes("kraal-telemetry-statusline")) return false;',
   '  const t = cmd.trimStart();',
   '  let exe = "";',
@@ -112,7 +112,7 @@ export const REMOTE_AGENTS_PROBE_SCRIPT = [
   '  return false;',
   '};',
   'const claudeDir = (process.env.CLAUDE_CONFIG_DIR && process.env.CLAUDE_CONFIG_DIR.trim()) || path.join(home, ".claude");',
-  'const agyDir = (process.env.AGY_CONFIG_DIR && process.env.AGY_CONFIG_DIR.trim()) || path.join(home, ".gemini", "config");',
+  'const agyDir = (process.env.AGY_CONFIG_DIR && process.env.AGY_CONFIG_DIR.trim()) || path.join(home, ".gemini", "antigravity-cli");',
   'const collectorConfigured = {',
   '  claude: hasCollector(path.join(claudeDir, "settings.json")),',
   '  agy: hasCollector(path.join(agyDir, "settings.json")),',
@@ -488,8 +488,10 @@ export function normalizeAgentTelemetryEntries(
         compactPercent = rawCompactPct !== null ? round1(rawCompactPct) : null;
         measuredAt = sanitizeIsoTimestamp(rawFile['measuredAt']);
       } else {
-        // False-zero or unmeasured reading: tokens and percentages remain null, never 0.
-        telemetryStatus = unmeasuredStatus;
+        // A matching telemetry file proves the collector is running for this agent
+        // (even if global settings.json does not configure it); false-zero or
+        // unmeasured readings stay null, never 0.
+        telemetryStatus = AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED;
         usedTokens = null;
         windowPercent = null;
         compactPercent = null;
@@ -577,7 +579,11 @@ function extractStatusLineCommand(parsed: Record<string, unknown>): string | nul
   if (typeof statusLine === 'string') {
     return statusLine;
   }
-  if (isRecord(statusLine) && typeof statusLine['command'] === 'string') {
+  if (
+    isRecord(statusLine) &&
+    statusLine['enabled'] !== false &&
+    typeof statusLine['command'] === 'string'
+  ) {
     return statusLine['command'];
   }
   return null;
@@ -686,7 +692,9 @@ function resolveLocalTelemetryPaths(options: {
     'settings.json',
   );
   const agySettingsPath = join(
-    agyConfigDir && agyConfigDir.length > 0 ? agyConfigDir : join(home, '.gemini', 'config'),
+    agyConfigDir && agyConfigDir.length > 0
+      ? agyConfigDir
+      : join(home, '.gemini', 'antigravity-cli'),
     'settings.json',
   );
 
