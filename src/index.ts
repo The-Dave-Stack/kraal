@@ -41,6 +41,7 @@ export {
   MCP_SERVER_NAME,
   MCP_TOOL_NAMES,
   MIN_MCP_TIMEOUT_MS,
+  agentStatusInputSchema,
   createKraalMcpServer,
   nodeCheckInputSchema,
   nodeNameInputSchema,

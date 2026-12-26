@@ -335,6 +335,7 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
           // E2-18: strictly read-only toolset
           const { tools } = await client.listTools();
           expect(tools.map((t) => t.name).sort()).toEqual([
+            'kraal_agent_status',
             'kraal_node_check',
             'kraal_node_status',
           ]);
