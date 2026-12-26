@@ -119,24 +119,43 @@ validate_settings_file() {
   fi
 }
 
+resolve_symlink_target() {
+  local path="$1"
+  local resolved=""
+  if [ -L "$path" ]; then
+    if command -v readlink >/dev/null 2>&1; then
+      resolved="$(readlink -f "$path" 2>/dev/null || true)"
+    fi
+    if [ -z "$resolved" ] && command -v realpath >/dev/null 2>&1; then
+      resolved="$(realpath "$path" 2>/dev/null || true)"
+    fi
+    if [ -n "$resolved" ]; then
+      printf '%s' "$resolved"
+      return 0
+    fi
+  fi
+  printf '%s' "$path"
+}
+
 write_file_atomic() {
   local dest="$1"
   local content="$2"
   local mode_override="${3:-}"
-  local dir tmp orig_mode=""
-  dir="$(dirname "$dest")"
+  local target dir tmp orig_mode=""
+  target="$(resolve_symlink_target "$dest")"
+  dir="$(dirname "$target")"
   mkdir -p "$dir"
-  if [ -f "$dest" ] && [ -z "$mode_override" ]; then
-    orig_mode="$(stat -c '%a' "$dest" 2>/dev/null || stat -f '%Lp' "$dest" 2>/dev/null || true)"
+  if [ -f "$target" ] && [ -z "$mode_override" ]; then
+    orig_mode="$(stat -c '%a' "$target" 2>/dev/null || stat -f '%Lp' "$target" 2>/dev/null || true)"
   fi
-  tmp="$(mktemp "${dest}.tmp.XXXXXX")"
+  tmp="$(mktemp "${target}.tmp.XXXXXX")"
   printf '%s\n' "$content" > "$tmp"
   if [ -n "$mode_override" ]; then
     chmod "$mode_override" "$tmp"
   elif [ -n "$orig_mode" ]; then
     chmod "$orig_mode" "$tmp" 2>/dev/null || true
   fi
-  mv -f "$tmp" "$dest"
+  mv -f "$tmp" "$target"
 }
 
 install_binaries() {

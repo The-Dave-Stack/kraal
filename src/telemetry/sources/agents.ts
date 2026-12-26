@@ -488,8 +488,10 @@ export function normalizeAgentTelemetryEntries(
         compactPercent = rawCompactPct !== null ? round1(rawCompactPct) : null;
         measuredAt = sanitizeIsoTimestamp(rawFile['measuredAt']);
       } else {
-        // False-zero or unmeasured reading: tokens and percentages remain null, never 0.
-        telemetryStatus = unmeasuredStatus;
+        // A matching telemetry file proves the collector is running for this agent
+        // (even if global settings.json does not configure it); false-zero or
+        // unmeasured readings stay null, never 0.
+        telemetryStatus = AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED;
         usedTokens = null;
         windowPercent = null;
         compactPercent = null;

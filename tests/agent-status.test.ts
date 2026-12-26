@@ -1598,4 +1598,73 @@ describe('agents telemetry source and getAgentsStatus', () => {
     });
     expect((await runRemoteProbe()).collectorConfigured).toEqual({ claude: false, agy: true });
   });
+
+  it('emits NOT_YET_MEASURED (not NO_COLLECTOR) when a matching telemetry file exists with 0/null tokens even if global settings.json does not configure the hook', () => {
+    const entries = normalizeAgentTelemetryEntries(
+      {
+        collectorConfigured: { claude: false, agy: false },
+        terminals: [
+          {
+            terminal: 't50',
+            state: 'live',
+            engine: 'claude',
+            pid: 8101,
+            pidStartTicks: 444001,
+            hcStatusState: 'idle',
+            telemetryFile: {
+              terminal: 't50',
+              engine: 'claude',
+              pid: 8101,
+              pidStartTicks: 444001,
+              usedTokens: 0,
+              windowTokens: 200000,
+              windowPercent: 0,
+              compactPercent: 0,
+              measuredAt: '2026-12-26T15:00:00Z',
+            },
+          },
+          {
+            terminal: 't51',
+            state: 'live',
+            engine: 'agy',
+            pid: 8102,
+            pidStartTicks: 444002,
+            hcStatusState: 'working',
+            telemetryFile: {
+              terminal: 't51',
+              engine: 'agy',
+              pid: 8102,
+              pidStartTicks: 444002,
+              usedTokens: null,
+              windowTokens: 1000000,
+              windowPercent: null,
+              compactPercent: null,
+              measuredAt: '2026-12-26T15:00:00Z',
+            },
+          },
+        ],
+      },
+      { nodePrefix: 'vm-1', includeProcessIdentity: true },
+    );
+
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({
+      terminal: 't50',
+      engine: 'claude',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED,
+      usedTokens: null,
+      windowPercent: null,
+      compactPercent: null,
+      measuredAt: null,
+    });
+    expect(entries[1]).toMatchObject({
+      terminal: 't51',
+      engine: 'agy',
+      telemetryStatus: AGENT_TELEMETRY_STATUSES.NOT_YET_MEASURED,
+      usedTokens: null,
+      windowPercent: null,
+      compactPercent: null,
+      measuredAt: null,
+    });
+  });
 });

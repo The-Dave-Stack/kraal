@@ -3,6 +3,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -570,6 +571,57 @@ describe('E3-06 — idempotent installer & uninstaller', () => {
     });
     expect(uninst.status).toBe(0);
     expect(JSON.parse(readFileSync(agySettings, 'utf8'))).toEqual(initialSettings);
+  });
+
+  it('preserves symlink and real target file mode (0600) on both install and uninstall', () => {
+    const tmp = makeTempDir('kraal-e3-06-symlink-');
+    const home = join(tmp, 'home');
+    const configHome = join(tmp, 'config');
+    const binDir = join(tmp, 'bin');
+    const dotfilesDir = join(tmp, 'dotfiles');
+    const agyDir = join(home, '.gemini/antigravity-cli');
+    mkdirSync(dotfilesDir, { recursive: true });
+    mkdirSync(agyDir, { recursive: true });
+
+    const realTarget = join(dotfilesDir, 'agy-settings.json');
+    const symlinkSettings = join(agyDir, 'settings.json');
+    const initialSettings = { theme: 'dark', keepMe: true };
+    writeFileSync(realTarget, JSON.stringify(initialSettings, null, 2) + '\n', 'utf8');
+    chmodSync(realTarget, 0o600);
+    symlinkSync(realTarget, symlinkSettings);
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: configHome,
+    };
+    delete env['AGY_CONFIG_DIR'];
+
+    const inst = spawnSync(installScript, ['--agy', '--bin-dir', binDir], {
+      encoding: 'utf8',
+      env,
+    });
+    expect(inst.status).toBe(0);
+    expect(lstatSync(symlinkSettings).isSymbolicLink()).toBe(true);
+    expect(statSync(realTarget).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(realTarget, 'utf8'))).toEqual({
+      theme: 'dark',
+      keepMe: true,
+      statusLine: {
+        type: 'command',
+        command: `${binDir}/kraal-telemetry-statusline agy`,
+        enabled: true,
+      },
+    });
+
+    const uninst = spawnSync(uninstallScript, ['--agy'], {
+      encoding: 'utf8',
+      env,
+    });
+    expect(uninst.status).toBe(0);
+    expect(lstatSync(symlinkSettings).isSymbolicLink()).toBe(true);
+    expect(statSync(realTarget).mode & 0o777).toBe(0o600);
+    expect(JSON.parse(readFileSync(realTarget, 'utf8'))).toEqual(initialSettings);
   });
 });
 
