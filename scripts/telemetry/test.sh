@@ -3,7 +3,7 @@
 set -uo pipefail
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-export HOME="$T/home" HC_TERMINAL_ID=t9; unset XDG_STATE_HOME XDG_CONFIG_HOME AGY_CLI_AUTO_COMPACT_OVERRIDE
+export HOME="$T/home" HC_TERMINAL_ID=t9; unset XDG_STATE_HOME XDG_CONFIG_HOME
 mkdir -p "$HOME/.config/kraal/telemetry" "$T/bin" "$T/nojq"
 cp "$(command -v bash)" "$T/bin/agy"; cp "$(command -v bash)" "$T/bin/claude"
 for c in bash cat dirname date mkdir mv rm; do ln -s "$(command -v $c)" "$T/nojq/$c"; done
@@ -18,14 +18,14 @@ CLA='{"model":{"display_name":"C"},"session_id":"99999999-aaaa","context_window"
 
 ok "own line" "$(printf '%s' "$AGY" | run agy)" "M · ctx 25%"
 wait_file
-ok "agy percentages" "$(jq -c '[.windowPercent,.compactPercent,.usedTokens,.windowTokens]' "$F")" '[25,null,250,1000]'
+ok "agy, point = window: unknown" "$(jq -c '[.windowPercent,.compactPercent,.usedTokens,.windowTokens]' "$F")" '[25,null,250,1000]'
 ok "pid is the agent" "$(jq .pid "$F")" "$(cat "$T/pid")"
 ok "start ticks present" "$(jq '.pidStartTicks > 0' "$F")" true
 ok "session, quota" "$(jq -c '[.sessionId,.quota["5h"].usedPercent,.quota["5h"].resetsAt]' "$F")" '["abcdef12-3456",10,"2026-12-26T20:00:00Z"]'
 ok "no email, no path" "$(grep -cE 'someone|@|/home' "$F")" 0
 ok "mode 600" "$(stat -c %a "$F")" 600
-rm -f "$F"; export AGY_CLI_AUTO_COMPACT_OVERRIDE=50%; printf '%s' "$AGY" | run agy >/dev/null; wait_file; unset AGY_CLI_AUTO_COMPACT_OVERRIDE
-ok "agy with override" "$(jq .compactPercent "$F")" 50
+rm -f "$F"; printf '%s' "${AGY/\"used_percentage\":25/\"used_percentage\":50}" | run agy >/dev/null; wait_file
+ok "agy, percentage of the compaction point" "$(jq -c '[.windowPercent,.compactPercent,.compactAtTokens]' "$F")" '[25,50,500]'
 rm -f "$F"; printf '%s' "$CLA" | run claude >/dev/null; wait_file
 ok "claude percentages" "$(jq -c '[.windowPercent,.compactPercent,.compactAtTokens,.sessionId,.quota["5h"].usedPercent]' "$F")" '[20,50,400,"99999999-aaaa",7]'
 

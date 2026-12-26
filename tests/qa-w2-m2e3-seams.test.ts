@@ -493,14 +493,15 @@ describe('QA Wave 2 M2-E3 cross-lane seams (l010 <-> l020 <-> l030)', () => {
       });
     });
 
-    it('preserves Claude compactPercent as spent percentage while agy remains null', async () => {
+    it('preserves compactPercent as spent percentage when compact threshold < 95% of window for both claude and agy', async () => {
       const sandbox = createSandbox();
-      const terminalId = 't-claude-seam-1';
+      const claudeTerminalId = 't-claude-seam-1';
+      const agyTerminalId = 't-agy-seam-2';
 
       // 60k used out of 200k window (30% windowPercent), with Claude reporting 40% spent
       // toward auto-compact (~150k compact point, < 95% of 200k so compactPercent = 40).
-      const { pid, startTicks } = await spawnLiveAgent(sandbox, 'claude', {
-        terminalId,
+      const claudeAgent = await spawnLiveAgent(sandbox, 'claude', {
+        terminalId: claudeTerminalId,
         statuslinePayload: {
           session_id: 'sess_claude_87654321',
           model: { display_name: 'Claude Sonnet' },
@@ -513,28 +514,62 @@ describe('QA Wave 2 M2-E3 cross-lane seams (l010 <-> l020 <-> l030)', () => {
         },
       });
 
-      const telFilePath = join(
+      // 50k used out of 200k window (25% windowPercent), with agy >= 1.5.30 reporting 50% spent
+      // toward auto-compact (~100k compact point, < 95% of 200k so compactPercent = 50).
+      const agyAgent = await spawnLiveAgent(sandbox, 'agy', {
+        terminalId: agyTerminalId,
+        statuslinePayload: {
+          conversation_id: 'sess_agy_compact_1',
+          model: { display_name: 'Gemini Neon' },
+          agent_state: 'working',
+          context_window: {
+            total_input_tokens: 50_000,
+            context_window_size: 200_000,
+            used_percentage: 50,
+          },
+        },
+      });
+
+      const claudeTelFile = join(
         sandbox.xdgStateHome,
         'kraal',
         'telemetry',
         'agents',
-        `${terminalId}.json`,
+        `${claudeTerminalId}.json`,
       );
-      const rawFileContent = await waitForFile(telFilePath);
-      const parsedFile = JSON.parse(rawFileContent) as Record<string, unknown>;
-      expect(parsedFile['pid']).toBe(pid);
-      expect(parsedFile['pidStartTicks']).toBe(startTicks);
-      expect(parsedFile['compactPercent']).toBe(40);
-      expect(parsedFile['windowPercent']).toBe(30);
+      const agyTelFile = join(
+        sandbox.xdgStateHome,
+        'kraal',
+        'telemetry',
+        'agents',
+        `${agyTerminalId}.json`,
+      );
+      const parsedClaude = JSON.parse(await waitForFile(claudeTelFile)) as Record<string, unknown>;
+      const parsedAgy = JSON.parse(await waitForFile(agyTelFile)) as Record<string, unknown>;
+      expect(parsedClaude['pid']).toBe(claudeAgent.pid);
+      expect(parsedClaude['pidStartTicks']).toBe(claudeAgent.startTicks);
+      expect(parsedClaude['compactPercent']).toBe(40);
+      expect(parsedClaude['windowPercent']).toBe(30);
+      expect(parsedAgy['pid']).toBe(agyAgent.pid);
+      expect(parsedAgy['pidStartTicks']).toBe(agyAgent.startTicks);
+      expect(parsedAgy['compactPercent']).toBe(50);
+      expect(parsedAgy['windowPercent']).toBe(25);
 
       sandbox.writeHcConfig({
         terminals: [
           {
-            address: terminalId,
+            address: claudeTerminalId,
             state: 'live',
-            pid,
-            foreground: { pid },
+            pid: claudeAgent.pid,
+            foreground: { pid: claudeAgent.pid },
             status: { state: 'idle' },
+          },
+          {
+            address: agyTerminalId,
+            state: 'live',
+            pid: agyAgent.pid,
+            foreground: { pid: agyAgent.pid },
+            status: { state: 'working' },
           },
         ],
       });
@@ -542,10 +577,11 @@ describe('QA Wave 2 M2-E3 cross-lane seams (l010 <-> l020 <-> l030)', () => {
       const res = runCliBin(['agent', 'status', '--local', '--json'], sandbox.env);
       expect(res.status).toBe(0);
       const report = JSON.parse(res.stdout) as AgentsStatusReport;
-      const entry = report.nodes[0]?.data?.agents[0];
-      expect(entry).toMatchObject({
-        address: terminalId,
-        terminal: terminalId,
+      const agents = report.nodes[0]?.data?.agents ?? [];
+      expect(agents).toHaveLength(2);
+      expect(agents.find((a) => a.terminal === claudeTerminalId)).toMatchObject({
+        address: claudeTerminalId,
+        terminal: claudeTerminalId,
         engine: 'claude',
         model: 'Claude Sonnet',
         state: 'idle',
@@ -554,8 +590,22 @@ describe('QA Wave 2 M2-E3 cross-lane seams (l010 <-> l020 <-> l030)', () => {
         windowTokens: 200_000,
         windowPercent: 30,
         compactPercent: 40,
-        pid,
+        pid: claudeAgent.pid,
         sessionId: 'sess_claude_87654321',
+      });
+      expect(agents.find((a) => a.terminal === agyTerminalId)).toMatchObject({
+        address: agyTerminalId,
+        terminal: agyTerminalId,
+        engine: 'agy',
+        model: 'Gemini Neon',
+        state: 'working',
+        telemetryStatus: 'MEASURED',
+        usedTokens: 50_000,
+        windowTokens: 200_000,
+        windowPercent: 25,
+        compactPercent: 50,
+        pid: agyAgent.pid,
+        sessionId: 'sess_agy_compact_1',
       });
     });
 

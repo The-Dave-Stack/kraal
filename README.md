@@ -238,7 +238,7 @@ Collects live agent telemetry across all declared Kraal VM nodes in `nodes.json`
 - `agents[].engine`: `"claude" | "agy"`
 - `agents[].state`: `"working" | "idle" | "done" | "blocked" | null`
 - `agents[].telemetryStatus`: `"MEASURED" | "NOT_YET_MEASURED" | "NO_COLLECTOR"`
-- `agents[].compactPercent`: percentage **spent** toward auto-compact (`0`–`100+`); `null` when unknown (for example `agy` or before first turn), **never `0`**. False `0`-token readings from resumed harnesses map to `null` / `NOT_YET_MEASURED`.
+- `agents[].compactPercent`: percentage **spent** toward auto-compact (`0`–`100+`) when the harness reports `used_percentage` against a compaction threshold below 95% of the context window (both Claude Code and `agy >= 1.5.30`); `null` when unknown (for example older `agy`, full-window reporting, or before first turn), **never `0`**. `windowPercent` is always computed from `usedTokens / windowTokens`. False `0`-token readings from resumed harnesses map to `null` / `NOT_YET_MEASURED`.
 - `agents[].pid` and `agents[].sessionId`: emitted in CLI output only and **omitted from MCP** (`kraal_agent_status`).
 
 ### `kraalctl mcp` (Read-Only MCP Server)

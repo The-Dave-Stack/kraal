@@ -149,7 +149,6 @@ describe('E3-03 — public standalone telemetry collector writes strict technica
         XDG_STATE_HOME: stateHome,
         XDG_CONFIG_HOME: configHome,
         HC_TERMINAL_ID: 'term-a1',
-        AGY_CLI_AUTO_COMPACT_OVERRIDE: '',
       },
       tmp,
     );
@@ -191,6 +190,51 @@ describe('E3-03 — public standalone telemetry collector writes strict technica
     expect(typeof parsed['pidStartTicks']).toBe('number');
     expect((parsed['pidStartTicks'] as number) > 0).toBe(true);
     expect(Number.isNaN(Date.parse(String(parsed['measuredAt'])))).toBe(false);
+  });
+
+  it('computes windowPercent from tokens and compactPercent from used_percentage for agy when compact threshold < 95% of window', () => {
+    const tmp = makeTempDir('kraal-e3-03-agy-compact-');
+    const home = join(tmp, 'home');
+    const stateHome = join(tmp, 'state');
+    const configHome = join(tmp, 'config');
+    mkdirSync(home, { recursive: true });
+
+    const payload = JSON.stringify({
+      conversation_id: 'conv-agy-compact',
+      model: { display_name: 'Model-Alpha' },
+      agent_state: 'working',
+      context_window: {
+        context_window_size: 200_000,
+        total_input_tokens: 50_000,
+        used_percentage: 50,
+      },
+    });
+
+    const res = runStatuslineUnderEngine(
+      'agy',
+      statuslineScript,
+      payload,
+      {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        XDG_CONFIG_HOME: configHome,
+        HC_TERMINAL_ID: 'term-a2',
+      },
+      tmp,
+    );
+    expect(res.status).toBe(0);
+
+    const telemetryFile = join(stateHome, 'kraal/telemetry/agents/term-a2.json');
+    waitForFile(telemetryFile);
+    const parsed = JSON.parse(readFileSync(telemetryFile, 'utf8')) as Record<string, unknown>;
+    expect(parsed).toMatchObject({
+      engine: 'agy',
+      usedTokens: 50_000,
+      windowTokens: 200_000,
+      windowPercent: 25,
+      compactPercent: 50,
+      compactAtTokens: 100_000,
+    });
   });
 
   it('maps false-zero tokens on resumed harnesses to null (never 0%) for both claude and agy', () => {
