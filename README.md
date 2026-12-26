@@ -181,7 +181,7 @@ Minimal `nodes.json` example:
 ```
 
 - **Options:** `--claude`, `--agy`, `--all`, `--bin-dir <dir>` (`--target-dir <dir>`), `--uninstall`.
-- **Environment overrides:** `CLAUDE_CONFIG_DIR` (default `~/.claude`), `AGY_CONFIG_DIR` (default `~/.gemini/config`), `KRAAL_TELEMETRY_BIN_DIR` (default `${XDG_DATA_HOME:-~/.local/share}/kraal/telemetry/bin`), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`.
+- **Environment overrides:** `CLAUDE_CONFIG_DIR` (default `~/.claude`), `AGY_CONFIG_DIR` (default `~/.gemini/antigravity-cli`), `KRAAL_TELEMETRY_BIN_DIR` (default `${XDG_DATA_HOME:-~/.local/share}/kraal/telemetry/bin`), `XDG_CONFIG_HOME`, `XDG_DATA_HOME`.
 - **Fail-open & chaining:** Preserves any existing harness `statusLine` command by chaining it, never breaks the harness if collection fails, and writes atomic JSON state under `${XDG_STATE_HOME:-~/.local/state}/kraal/telemetry/`.
 - **Verification:** `kraalctl node check <node>` includes the 8th check (`telemetry-collector`), reporting `pass` (`TELEMETRY_CONFIGURED`) only when `statusLine` actively points to an executable `kraal-telemetry-statusline` and `warn` (`TELEMETRY_NOT_CONFIGURED`) otherwise.
 

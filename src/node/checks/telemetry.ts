@@ -36,9 +36,9 @@ export const TELEMETRY_COLLECTOR_SCRIPT = [
   '      printf "TELEMETRY_%s=invalid_settings\\n" "$_name"',
   '      return 0',
   '    fi',
-  '    _cmd=$(jq -r \'if (.statusLine | type) == "object" and (.statusLine.command | type) == "string" then .statusLine.command elif (.statusLine | type) == "string" then .statusLine else "" end\' "$_file" 2>/dev/null)',
+  '    _cmd=$(jq -r \'if (.statusLine | type) == "object" and .statusLine.enabled != false and (.statusLine.command | type) == "string" then .statusLine.command elif (.statusLine | type) == "string" then .statusLine else "" end\' "$_file" 2>/dev/null)',
   '  elif command -v node >/dev/null 2>&1; then',
-  '    _cmd=$(node -e \'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(!d||typeof d!=="object"||Array.isArray(d))process.exit(2);const sl=d.statusLine;if(typeof sl==="string")process.stdout.write(sl);else if(sl&&typeof sl==="object"&&typeof sl.command==="string")process.stdout.write(sl.command);\' "$_file" 2>/dev/null)',
+  '    _cmd=$(node -e \'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(!d||typeof d!=="object"||Array.isArray(d))process.exit(2);const sl=d.statusLine;if(typeof sl==="string")process.stdout.write(sl);else if(sl&&typeof sl==="object"&&sl.enabled!==false&&typeof sl.command==="string")process.stdout.write(sl.command);\' "$_file" 2>/dev/null)',
   '    _rc=$?',
   '    if [ "$_rc" -ne 0 ]; then',
   '      printf "TELEMETRY_%s=invalid_settings\\n" "$_name"',
@@ -90,7 +90,7 @@ export const TELEMETRY_COLLECTOR_SCRIPT = [
   '  esac',
   '}',
   'check_harness CLAUDE "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"',
-  'check_harness AGY "${AGY_CONFIG_DIR:-$HOME/.gemini/config}/settings.json"',
+  'check_harness AGY "${AGY_CONFIG_DIR:-$HOME/.gemini/antigravity-cli}/settings.json"',
 ].join('\n');
 
 function parseHarnessTelemetryState(raw: string | undefined): HarnessTelemetryState {

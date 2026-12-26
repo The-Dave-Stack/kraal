@@ -338,7 +338,7 @@ describe('E3-06 — idempotent installer & uninstaller', () => {
     const configHome = join(tmp, 'config');
     const binDir = join(tmp, 'bin');
     const claudeDir = join(home, '.claude');
-    const agyDir = join(home, '.gemini/config');
+    const agyDir = join(home, '.gemini/antigravity-cli');
     mkdirSync(claudeDir, { recursive: true });
     mkdirSync(agyDir, { recursive: true });
 
@@ -402,6 +402,7 @@ describe('E3-06 — idempotent installer & uninstaller', () => {
       statusLine: {
         type: 'command',
         command: `${binDir}/kraal-telemetry-statusline agy`,
+        enabled: true,
       },
     });
     expect(existsSync(chainAgyFile)).toBe(false);
@@ -483,6 +484,49 @@ describe('E3-06 — idempotent installer & uninstaller', () => {
       expect(readFileSync(settingsFile, 'utf8')).toBe(raw);
     },
   );
+
+  it('installs --agy to default ~/.gemini/antigravity-cli/settings.json with enabled: true and restores exact previous statusLine on uninstall', () => {
+    const tmp = makeTempDir('kraal-e3-06-agy-default-');
+    const home = join(tmp, 'home');
+    const configHome = join(tmp, 'config');
+    const binDir = join(tmp, 'bin');
+    const agySettings = join(home, '.gemini/antigravity-cli/settings.json');
+    mkdirSync(join(home, '.gemini/antigravity-cli'), { recursive: true });
+
+    const initialSettings = {
+      theme: 'dark',
+      statusLine: { type: 'command', command: 'echo prev-agy-line', enabled: false },
+    };
+    writeFileSync(agySettings, JSON.stringify(initialSettings, null, 2) + '\n', 'utf8');
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: home,
+      XDG_CONFIG_HOME: configHome,
+    };
+    delete env['AGY_CONFIG_DIR'];
+
+    const inst = spawnSync(installScript, ['--agy', '--bin-dir', binDir], {
+      encoding: 'utf8',
+      env,
+    });
+    expect(inst.status).toBe(0);
+    expect(JSON.parse(readFileSync(agySettings, 'utf8'))).toEqual({
+      theme: 'dark',
+      statusLine: {
+        type: 'command',
+        command: `${binDir}/kraal-telemetry-statusline agy`,
+        enabled: true,
+      },
+    });
+
+    const uninst = spawnSync(uninstallScript, ['--agy'], {
+      encoding: 'utf8',
+      env,
+    });
+    expect(uninst.status).toBe(0);
+    expect(JSON.parse(readFileSync(agySettings, 'utf8'))).toEqual(initialSettings);
+  });
 });
 
 describe('E3-17 — kraalctl node check telemetry-collector', () => {
@@ -512,7 +556,7 @@ describe('E3-17 — kraalctl node check telemetry-collector', () => {
     const home = join(tmp, 'home');
     const binDir = join(home, '.local/share/kraal/telemetry/bin');
     const claudeDir = join(home, '.claude');
-    const agyDir = join(home, '.gemini/config');
+    const agyDir = join(home, '.gemini/antigravity-cli');
     mkdirSync(binDir, { recursive: true });
     mkdirSync(claudeDir, { recursive: true });
     mkdirSync(agyDir, { recursive: true });
@@ -549,7 +593,7 @@ describe('E3-17 — kraalctl node check telemetry-collector', () => {
     const configHome = join(tmp, 'config');
     const binDir = join(tmp, 'bin');
     const claudeDir = join(home, '.claude');
-    const agyDir = join(home, '.gemini/config');
+    const agyDir = join(home, '.gemini/antigravity-cli');
     mkdirSync(claudeDir, { recursive: true });
 
     const env = {
@@ -591,7 +635,7 @@ describe('E3-17 — kraalctl node check telemetry-collector', () => {
     const tmp = makeTempDir('kraal-e3-17-privacy-');
     const home = join(tmp, 'home/alice');
     const claudeDir = join(home, '.claude');
-    const agyDir = join(home, '.gemini/config');
+    const agyDir = join(home, '.gemini/antigravity-cli');
     mkdirSync(claudeDir, { recursive: true });
 
     writeFileSync(
@@ -648,5 +692,66 @@ describe('E3-17 — kraalctl node check telemetry-collector', () => {
     expect(telemetry?.status).toBe('info');
     expect(telemetry?.reasonCode).toBe(CHECK_REASON_CODES.SKIPPED_TRANSPORT_UNAVAILABLE);
     expect(hc.execOnNode).not.toHaveBeenCalled();
+  });
+
+  it('treats statusLine.enabled === false as not_configured (warn) and reads default ~/.gemini/antigravity-cli/settings.json', async () => {
+    const tmp = makeTempDir('kraal-e3-17-agy-enabled-');
+    const home = join(tmp, 'home');
+    const binDir = join(tmp, 'bin');
+    const agyDir = join(home, '.gemini/antigravity-cli');
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(agyDir, { recursive: true });
+
+    const installed = join(binDir, 'kraal-telemetry-statusline');
+    copyFileSync(statuslineScript, installed);
+    chmodSync(installed, 0o755);
+
+    const agySettings = join(agyDir, 'settings.json');
+    writeFileSync(
+      agySettings,
+      JSON.stringify({
+        statusLine: {
+          type: 'command',
+          command: `${installed} agy`,
+          enabled: false,
+        },
+      }),
+      'utf8',
+    );
+
+    const env: Record<string, string | undefined> = {
+      HOME: home,
+      CLAUDE_CONFIG_DIR: undefined,
+      AGY_CONFIG_DIR: undefined,
+    };
+    const hc = runLocalProbe(env);
+
+    const disabledRes = await checkTelemetryCollector('node-1', hc);
+    expect(disabledRes.status).toBe('warn');
+    expect(disabledRes.reasonCode).toBe(CHECK_REASON_CODES.TELEMETRY_NOT_CONFIGURED);
+    expect(disabledRes.value).toEqual({
+      configuredHarnesses: [],
+      harnesses: { claude: 'absent', agy: 'not_configured' },
+    });
+
+    writeFileSync(
+      agySettings,
+      JSON.stringify({
+        statusLine: {
+          type: 'command',
+          command: `${installed} agy`,
+          enabled: true,
+        },
+      }),
+      'utf8',
+    );
+
+    const enabledRes = await checkTelemetryCollector('node-1', hc);
+    expect(enabledRes.status).toBe('pass');
+    expect(enabledRes.reasonCode).toBe(CHECK_REASON_CODES.TELEMETRY_CONFIGURED);
+    expect(enabledRes.value).toEqual({
+      configuredHarnesses: ['agy'],
+      harnesses: { claude: 'absent', agy: 'configured' },
+    });
   });
 });
