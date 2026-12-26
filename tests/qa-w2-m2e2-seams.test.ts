@@ -361,6 +361,10 @@ if (args[0] === 'exec') {
     );
     process.exit(0);
   }
+  if (script.includes('TELEMETRY_%s')) {
+    process.stdout.write('TELEMETRY_CLAUDE=configured\\nTELEMETRY_AGY=absent\\n');
+    process.exit(0);
+  }
 
   process.stderr.write('unexpected fake hc exec: ' + args.join(' ') + '\\n');
   process.exit(2);
@@ -398,6 +402,16 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
     }
   });
 
+  function writeNodesRegistry(names: string[], label: string): string {
+    const file = join(tempRoot, `nodes-${label}.json`);
+    writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: '1', nodes: names.map((name) => ({ name })) }),
+      'utf8',
+    );
+    return file;
+  }
+
   function runCompiledCli(
     binName: 'kraalctl' | 'krl',
     args: readonly string[],
@@ -405,9 +419,20 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
       scenario?: string;
       pidDir?: string;
       pathOverride?: string;
+      nodesFile?: string;
     } = {},
   ): { status: number | null; stdout: string; stderr: string; elapsedMs: number } {
     const binPath = resolve(repoRoot, pkg.bin[binName]!);
+    const defaultNodesFile =
+      options.nodesFile ??
+      writeNodesRegistry(
+        options.scenario === 'hung-two-nodes'
+          ? ['hung-node-1', 'hung-node-2']
+          : options.scenario === 'healthy-and-disconnected'
+            ? ['seam-online-1', 'seam-offline-2']
+            : ['seam-node-1'],
+        options.scenario ?? 'default',
+      );
     const start = Date.now();
     const res = spawnSync(process.execPath, [binPath, ...args], {
       cwd: repoRoot,
@@ -416,6 +441,7 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
         ...process.env,
         PATH: options.pathOverride ?? `${fakeBinDir}:${process.env['PATH'] ?? ''}`,
         FAKE_HC_SCENARIO: options.scenario ?? 'healthy-mixed',
+        KRAAL_NODES_FILE: defaultNodesFile,
         ...(options.pidDir ? { FAKE_HC_PID_DIR: options.pidDir } : {}),
       },
     });
@@ -575,7 +601,7 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
         expect(report.overallStatus).toBe('fail');
         expect(Number.isNaN(Date.parse(report.checkedAt))).toBe(false);
         expect(typeof report.durationMs).toBe('number');
-        expect(report.checks).toHaveLength(7);
+        expect(report.checks).toHaveLength(8);
         for (const c of report.checks) {
           expect(typeof c.id).toBe('string');
           expect(typeof c.name).toBe('string');
@@ -669,39 +695,50 @@ describe('M2-E2 Wave 2 cross-lane seams (l010 Commander + l020 hardening/HcRunne
       expect(() => hcMod.assertValidNodeName('bad node')).toThrow(/Invalid node name/);
 
       const runner = hcMod.createHcRunner({ binary: fakeHcPath });
+      const nodesFile = writeNodesRegistry(['seam-node-1'], 'exports-seam');
+      const prevNodesFile = process.env['KRAAL_NODES_FILE'];
+      process.env['KRAAL_NODES_FILE'] = nodesFile;
 
-      const statusRes = await nodeMod.getNodesStatus(runner);
-      expect(statusRes.ok).toBe(true);
-      if (statusRes.ok) {
-        expect(statusRes.nodes).toHaveLength(1);
-        expect(statusRes.nodes[0]?.name).toBe('seam-node-1');
-        expect(statusRes.nodes[0]?.status).toBe('online');
-        expect(statusRes.nodes[0]?.reasonCode).toBe(nodeMod.NODE_STATUS_REASON_CODES.ONLINE);
+      try {
+        const statusRes = await nodeMod.getNodesStatus(runner, { nodesFile });
+        expect(statusRes.ok).toBe(true);
+        if (statusRes.ok) {
+          expect(statusRes.nodes).toHaveLength(1);
+          expect(statusRes.nodes[0]?.name).toBe('seam-node-1');
+          expect(statusRes.nodes[0]?.status).toBe('online');
+          expect(statusRes.nodes[0]?.reasonCode).toBe(nodeMod.NODE_STATUS_REASON_CODES.ONLINE);
+        }
+
+        const checkReport = await nodeMod.runNodeChecks('seam-node-1', runner);
+        expect(checkReport.node).toBe('seam-node-1');
+        expect(checkReport.overallStatus).toBe('pass');
+        expect(checkReport.checks[0]?.reasonCode).toBe(nodeMod.CHECK_REASON_CODES.OK);
+
+        let capturedOut = '';
+        let capturedErr = '';
+        const cliExit = await cliMod.runCli(['node', 'status', '--json'], {
+          hc: runner,
+          io: {
+            stdout: (chunk: string) => {
+              capturedOut += chunk;
+            },
+            stderr: (chunk: string) => {
+              capturedErr += chunk;
+            },
+          },
+        });
+        expect(cliExit).toBe(0);
+        expect(capturedErr).toBe('');
+        const parsedCliStatus = JSON.parse(capturedOut) as NodesStatusReport;
+        expect(parsedCliStatus.ok).toBe(true);
+        expect(parsedCliStatus.nodes[0]?.reasonCode).toBe(nodeMod.NODE_STATUS_REASON_CODES.ONLINE);
+      } finally {
+        if (prevNodesFile === undefined) {
+          delete process.env['KRAAL_NODES_FILE'];
+        } else {
+          process.env['KRAAL_NODES_FILE'] = prevNodesFile;
+        }
       }
-
-      const checkReport = await nodeMod.runNodeChecks('seam-node-1', runner);
-      expect(checkReport.node).toBe('seam-node-1');
-      expect(checkReport.overallStatus).toBe('pass');
-      expect(checkReport.checks[0]?.reasonCode).toBe(nodeMod.CHECK_REASON_CODES.OK);
-
-      let capturedOut = '';
-      let capturedErr = '';
-      const cliExit = await cliMod.runCli(['node', 'status', '--json'], {
-        hc: runner,
-        io: {
-          stdout: (chunk: string) => {
-            capturedOut += chunk;
-          },
-          stderr: (chunk: string) => {
-            capturedErr += chunk;
-          },
-        },
-      });
-      expect(cliExit).toBe(0);
-      expect(capturedErr).toBe('');
-      const parsedCliStatus = JSON.parse(capturedOut) as NodesStatusReport;
-      expect(parsedCliStatus.ok).toBe(true);
-      expect(parsedCliStatus.nodes[0]?.reasonCode).toBe(nodeMod.NODE_STATUS_REASON_CODES.ONLINE);
     });
   });
 });

@@ -242,6 +242,11 @@ if (args[0] === 'exec') {
     process.exit(0);
   }
 
+  if (script.includes('TELEMETRY_%s')) {
+    process.stdout.write('TELEMETRY_CLAUDE=configured\\nTELEMETRY_AGY=absent\\n');
+    process.exit(0);
+  }
+
   process.stderr.write('unexpected stub hc exec: ' + args.join(' ') + '\\n');
   process.exit(2);
 }
@@ -255,6 +260,7 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
   let stubBinDir = '';
   let stubHcPath = '';
   let emptyBinDir = '';
+  let stubNodesFile = '';
 
   beforeAll(() => {
     const entryPath = resolve(repoRoot, pkg.bin['kraalctl'] ?? '');
@@ -271,6 +277,16 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
     stubHcPath = join(stubBinDir, 'hc');
     writeFileSync(stubHcPath, STUB_HC_SCRIPT, 'utf8');
     chmodSync(stubHcPath, 0o755);
+
+    stubNodesFile = join(tempRoot, 'nodes.json');
+    writeFileSync(
+      stubNodesFile,
+      JSON.stringify({
+        schemaVersion: '1',
+        nodes: [{ name: 'w3-online-node' }, { name: 'w3-offline-node' }],
+      }),
+      'utf8',
+    );
   });
 
   afterAll(() => {
@@ -288,6 +304,7 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
     }
     env['PATH'] = `${stubBinDir}:${process.env['PATH'] ?? ''}`;
     env['KRAAL_W3_HC_LOG'] = logFile;
+    env['KRAAL_NODES_FILE'] = stubNodesFile;
     return env;
   }
 
@@ -318,6 +335,7 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
           // E2-18: strictly read-only toolset
           const { tools } = await client.listTools();
           expect(tools.map((t) => t.name).sort()).toEqual([
+            'kraal_agent_status',
             'kraal_node_check',
             'kraal_node_status',
           ]);
@@ -372,8 +390,8 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
           assertNoSensitiveLeak(cliCheckRaw);
           const cliCheck = JSON.parse(cliCheckRaw) as NodeCheckReport;
 
-          expect(mcpCheck.checks.length).toBe(7);
-          expect(cliCheck.checks.length).toBe(7);
+          expect(mcpCheck.checks.length).toBe(8);
+          expect(cliCheck.checks.length).toBe(8);
           expect(mcpCheck.node).toBe(cliCheck.node);
           expect(mcpCheck.overallStatus).toBe(cliCheck.overallStatus);
           expect(normalizeCheckTiming(mcpCheck.checks)).toEqual(
@@ -401,9 +419,9 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
     );
   });
 
-  describe('2. Package exports seam (., ./hc, ./node, ./cli, ./mcp compiled dist modules)', () => {
-    it('declares all 5 exports with existing dist files and interoperates createKraalMcpServer with createHcRunner', async () => {
-      const expectedExports = ['.', './hc', './node', './cli', './mcp'] as const;
+  describe('2. Package exports seam (., ./hc, ./node, ./telemetry, ./cli, ./mcp compiled dist modules)', () => {
+    it('declares all 6 exports with existing dist files and interoperates createKraalMcpServer with createHcRunner', async () => {
+      const expectedExports = ['.', './hc', './node', './telemetry', './cli', './mcp'] as const;
       expect(Object.keys(pkg.exports).sort()).toEqual([...expectedExports].sort());
 
       for (const subpath of expectedExports) {
@@ -439,31 +457,41 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
       expect(typeof mcpMod.startKraalMcpStdioServer).toBe('function');
 
       const runner = hcMod.createHcRunner({ binary: stubHcPath });
-      const directStatus = await nodeMod.getNodesStatus(runner);
-      expect(directStatus.ok).toBe(true);
-
-      const server = mcpMod.createKraalMcpServer({ hc: runner, version: pkg.version });
-      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-      const client = new Client({ name: 'kraal-qa-w3-exports', version: '1.0.0' });
-
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
+      const prevNodesFile = process.env['KRAAL_NODES_FILE'];
+      process.env['KRAAL_NODES_FILE'] = stubNodesFile;
       try {
-        const res = await client.callTool({
-          name: mcpMod.MCP_TOOL_NAMES.NODE_STATUS,
-          arguments: {},
-        });
-        expect(res.isError).toBeFalsy();
-        const mcpStatus = JSON.parse(extractTextContent(res)) as NodesStatusReport;
-        expect(mcpStatus.ok).toBe(true);
-        if (directStatus.ok) {
-          expect(mcpStatus.nodes.map(({ latencyMs: _l, ...rest }) => rest)).toEqual(
-            directStatus.nodes.map(({ latencyMs: _l, ...rest }) => rest),
-          );
+        const directStatus = await nodeMod.getNodesStatus(runner, { nodesFile: stubNodesFile });
+        expect(directStatus.ok).toBe(true);
+
+        const server = mcpMod.createKraalMcpServer({ hc: runner, version: pkg.version });
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const client = new Client({ name: 'kraal-qa-w3-exports', version: '1.0.0' });
+
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+        try {
+          const res = await client.callTool({
+            name: mcpMod.MCP_TOOL_NAMES.NODE_STATUS,
+            arguments: {},
+          });
+          expect(res.isError).toBeFalsy();
+          const mcpStatus = JSON.parse(extractTextContent(res)) as NodesStatusReport;
+          expect(mcpStatus.ok).toBe(true);
+          if (directStatus.ok) {
+            expect(mcpStatus.nodes.map(({ latencyMs: _l, ...rest }) => rest)).toEqual(
+              directStatus.nodes.map(({ latencyMs: _l, ...rest }) => rest),
+            );
+          }
+        } finally {
+          await client.close();
+          await server.close();
         }
       } finally {
-        await client.close();
-        await server.close();
+        if (prevNodesFile === undefined) {
+          delete process.env['KRAAL_NODES_FILE'];
+        } else {
+          process.env['KRAAL_NODES_FILE'] = prevNodesFile;
+        }
       }
     });
   });
@@ -508,7 +536,7 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
 
       // Compare live ok:true report keys against README NodesStatusReport example
       const runner = hcMod.createHcRunner({ binary: stubHcPath });
-      const liveStatus = await nodeMod.getNodesStatus(runner);
+      const liveStatus = await nodeMod.getNodesStatus(runner, { nodesFile: stubNodesFile });
       expect(liveStatus.ok).toBe(true);
       const liveReport = liveStatus as NodesStatusReport;
       expect(liveReport.nodes.length).toBeGreaterThan(0);
@@ -527,7 +555,9 @@ describe('M2-E2 Wave 3 cross-lane seams (MCP stdio E2E, 5 package exports, Docs 
 
       // Compare live ok:false error keys against README NodesStatusError example
       const missingRunner = hcMod.createHcRunner({ binary: join(emptyBinDir, 'hc') });
-      const liveErr = (await nodeMod.getNodesStatus(missingRunner)) as NodesStatusError;
+      const liveErr = (await nodeMod.getNodesStatus(missingRunner, {
+        nodesFile: stubNodesFile,
+      })) as NodesStatusError;
       expect(liveErr.ok).toBe(false);
       expect(Object.keys(liveErr).sort()).toEqual(Object.keys(docStatusError!).sort());
       expect(Object.keys(liveErr.error).sort()).toEqual(

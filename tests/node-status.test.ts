@@ -16,6 +16,14 @@ import {
   formatNodesStatusTable,
   getNodesStatus,
 } from '../src/node/index.js';
+import type { NodeRegistry } from '../src/node/index.js';
+
+function makeRegistry(names: string[]): NodeRegistry {
+  return {
+    schemaVersion: '1',
+    nodes: names.map((name) => ({ name })),
+  };
+}
 
 function okExec(stdout: string, durationMs = 15): HcExecResult {
   return { stdout, stderr: '', exitCode: 0, durationMs };
@@ -40,7 +48,7 @@ describe('getNodesStatus', () => {
       execOnNode: vi.fn(),
     };
 
-    const result = await getNodesStatus(hc, { now: fixedNow });
+    const result = await getNodesStatus(hc, { now: fixedNow, registry: makeRegistry([]) });
 
     expect(hc.machineLs).toHaveBeenCalledTimes(1);
     expect(hc.execOnNode).not.toHaveBeenCalled();
@@ -81,7 +89,10 @@ describe('getNodesStatus', () => {
       execOnNode: vi.fn(async (node: string) => okExec('', node === 'node-alpha' ? 24 : 88)),
     };
 
-    const result = await getNodesStatus(hc, { now: fixedNow });
+    const result = await getNodesStatus(hc, {
+      now: fixedNow,
+      registry: makeRegistry(['node-alpha', 'node-beta']),
+    });
 
     expect(hc.machineLs).toHaveBeenCalledTimes(1);
     expect(hc.execOnNode).toHaveBeenCalledTimes(2);
@@ -149,7 +160,10 @@ describe('getNodesStatus', () => {
       }),
     };
 
-    const result = await getNodesStatus(hc, { now: fixedNow });
+    const result = await getNodesStatus(hc, {
+      now: fixedNow,
+      registry: makeRegistry(['node-ok', 'node-down', 'node-dropped', 'node-err', 'node-throw']),
+    });
 
     expect(result.ok).toBe(true);
     expect(exitCodeForNodesStatus(result)).toBe(0);
@@ -244,6 +258,7 @@ describe('getNodesStatus', () => {
 
     const startedAt = performance.now();
     const result = await getNodesStatus(hc, {
+      registry: makeRegistry(['hung-1', 'hung-2']),
       perNodeTimeoutMs: 120,
       totalTimeoutMs: 1_000,
       now: fixedNow,
@@ -297,6 +312,7 @@ describe('getNodesStatus', () => {
       const runner = createHcRunner({ binary: fakeHc });
       const startedAt = performance.now();
       const result = await getNodesStatus(runner, {
+        registry: makeRegistry(['hung-a', 'hung-b']),
         perNodeTimeoutMs: 500,
         totalTimeoutMs: 2_500,
         now: fixedNow,
@@ -380,7 +396,10 @@ describe('getNodesStatus', () => {
       }),
     };
 
-    const okResult = await getNodesStatus(hcSuccess, { now: fixedNow });
+    const okResult = await getNodesStatus(hcSuccess, {
+      now: fixedNow,
+      registry: makeRegistry(['public-node-name', 'bad-state-node']),
+    });
     expect(okResult.ok).toBe(true);
     const jsonOut = formatNodesStatusJson(okResult);
     const tableOut = formatNodesStatusTable(okResult);
@@ -407,7 +426,10 @@ describe('getNodesStatus', () => {
       execOnNode: vi.fn(),
     };
 
-    const errResult = await getNodesStatus(hcErrorPayload, { now: fixedNow });
+    const errResult = await getNodesStatus(hcErrorPayload, {
+      now: fixedNow,
+      registry: makeRegistry(['public-node-name']),
+    });
     expect(errResult.ok).toBe(false);
     const errJson = formatNodesStatusJson(errResult);
     const errTable = formatNodesStatusTable(errResult);
@@ -427,7 +449,10 @@ describe('getNodesStatus', () => {
       execOnNode: vi.fn(),
     };
 
-    const stderrErrResult = await getNodesStatus(hcStderrFail, { now: fixedNow });
+    const stderrErrResult = await getNodesStatus(hcStderrFail, {
+      now: fixedNow,
+      registry: makeRegistry(['public-node-name']),
+    });
     expect(stderrErrResult.ok).toBe(false);
     const stderrErrJson = formatNodesStatusJson(stderrErrResult);
     const stderrErrTable = formatNodesStatusTable(stderrErrResult);
@@ -478,7 +503,10 @@ describe('getNodesStatus', () => {
       execOnNode: vi.fn(),
     };
 
-    const result = await getNodesStatus(hc, { now: fixedNow });
+    const result = await getNodesStatus(hc, {
+      now: fixedNow,
+      registry: makeRegistry(['node-alpha']),
+    });
 
     expect(result.ok).toBe(false);
     expect(exitCodeForNodesStatus(result)).toBe(1);
@@ -505,5 +533,128 @@ describe('getNodesStatus', () => {
     expect(result.ok).toBe(false);
     if (result.ok) throw new Error('Expected error result');
     expect(result.error.code).toBe(NODE_STATUS_ERROR_CODES.STATUS_TIMEOUT);
+  });
+
+  it('excludes unregistered hc machines (such as a hypervisor host) and surfaces registered-but-absent nodes with NODE_NOT_IN_HC', async () => {
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () =>
+        okExec(
+          JSON.stringify({
+            machines: [
+              { name: 'hypervisor-host', state: 'connected', keeps_running_after_logout: true },
+              { name: 'kraal-vm-1', state: 'connected', keeps_running_after_logout: true },
+            ],
+          }),
+        ),
+      ),
+      execOnNode: vi.fn(async () => okExec('', 14)),
+    };
+
+    const result = await getNodesStatus(hc, {
+      now: fixedNow,
+      registry: makeRegistry(['kraal-vm-1', 'kraal-vm-missing']),
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected ok result');
+
+    expect(hc.execOnNode).toHaveBeenCalledTimes(1);
+    expect(hc.execOnNode).toHaveBeenCalledWith('kraal-vm-1', ['true'], expect.anything());
+    expect(hc.execOnNode).not.toHaveBeenCalledWith(
+      'hypervisor-host',
+      expect.anything(),
+      expect.anything(),
+    );
+
+    expect(result.nodes).toEqual([
+      {
+        name: 'kraal-vm-1',
+        status: 'online',
+        reasonCode: NODE_STATUS_REASON_CODES.ONLINE,
+        hcState: 'connected',
+        keepsRunningAfterLogout: true,
+        latencyMs: 14,
+      },
+      {
+        name: 'kraal-vm-missing',
+        status: 'offline',
+        reasonCode: NODE_STATUS_REASON_CODES.NOT_IN_HC,
+      },
+    ]);
+    expect(formatNodesStatusJson(result)).not.toContain('hypervisor-host');
+  });
+
+  it('returns NODE_REGISTRY_MISSING with exit code 1 and no /home/<user> leak when nodes.json is missing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kraal-status-missing-reg-'));
+    try {
+      const missingPath = join(dir, 'home', 'synthetic-user', '.config', 'kraal', 'nodes.json');
+      const hc: HcRunner = {
+        machineLs: vi.fn(),
+        execOnNode: vi.fn(),
+      };
+
+      const result = await getNodesStatus(hc, { nodesFile: missingPath, now: fixedNow });
+
+      expect(hc.machineLs).not.toHaveBeenCalled();
+      expect(result.ok).toBe(false);
+      expect(exitCodeForNodesStatus(result)).toBe(1);
+      if (result.ok) throw new Error('Expected error result');
+      expect(result.error.code).toBe(NODE_STATUS_ERROR_CODES.NODE_REGISTRY_MISSING);
+      expect(result.error.message).toContain('~/.config/kraal/nodes.json');
+      expect(result.error.message).not.toContain('/home/synthetic-user');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns NODE_REGISTRY_INVALID with exit code 1 when nodes.json is malformed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kraal-status-bad-reg-'));
+    try {
+      const badFile = join(dir, 'nodes.json');
+      writeFileSync(badFile, '{bad-json', 'utf8');
+      const hc: HcRunner = {
+        machineLs: vi.fn(),
+        execOnNode: vi.fn(),
+      };
+
+      const result = await getNodesStatus(hc, { nodesFile: badFile, now: fixedNow });
+
+      expect(hc.machineLs).not.toHaveBeenCalled();
+      expect(result.ok).toBe(false);
+      expect(exitCodeForNodesStatus(result)).toBe(1);
+      if (result.ok) throw new Error('Expected error result');
+      expect(result.error.code).toBe(NODE_STATUS_ERROR_CODES.NODE_REGISTRY_INVALID);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('classifies a custom HcRunner rejecting with AbortError as timeout (STATUS_TIMEOUT)', async () => {
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () =>
+        okExec(JSON.stringify({ machines: [{ name: 'abort-node', state: 'connected' }] })),
+      ),
+      execOnNode: vi.fn(async () => {
+        const err = new Error('The operation was aborted');
+        err.name = 'AbortError';
+        throw err;
+      }),
+    };
+
+    const result = await getNodesStatus(hc, {
+      registry: makeRegistry(['abort-node']),
+      now: fixedNow,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('Expected ok result');
+    expect(result.nodes).toEqual([
+      {
+        name: 'abort-node',
+        status: 'timeout',
+        reasonCode: NODE_STATUS_REASON_CODES.TIMEOUT,
+        hcState: 'connected',
+      },
+    ]);
   });
 });

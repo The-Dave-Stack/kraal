@@ -1,6 +1,6 @@
 # Kraal — Architecture (v0.2)
 
-**Kraal** is a federated, multi-node agent execution and visualization platform. Each **Kraal node** is a self-contained Linux **environment** (`herdr-core` + harnesses + `parallel-work` + user toolchain) — either installed natively on a small host or running as one of several isolated VMs/containers on a larger host ([ADR 0007](decisions/0007-node-equals-environment.md)) — and a single local **`herdr-app`** client aggregates all of a user's nodes over SSH stdio (`hc connect`) or custom `--via` transports.
+**Kraal** is a federated, multi-node agent execution and visualization platform. Each **Kraal node** is a self-contained Linux **environment** (`herdr-core` + harnesses + `parallel-work` + user toolchain; [ADR 0007](decisions/0007-node-equals-environment.md)). Per [ADR 0012](decisions/0012-vm-node-topology-and-autonomy.md), the operator's local workstation acts as the **primary control node**, while remote Kraal worker nodes are **always isolated VMs** (explicitly declared in `~/.config/kraal/nodes.json`; physical/hypervisor hosts are excluded). A single local **`herdr-app`** client aggregates all declared nodes over SSH stdio (`hc connect`) or custom `--via` transports.
 
 ---
 
@@ -8,21 +8,23 @@
 
 ```text
 +-------------------------------------------------------------------+
-|  LOCAL CLIENT: herdr-app (UI) + kraalctl CLI + kraalctl mcp       |
-|  - Unified multi-node view (herdr-app/pw-desk via node status)    |
-|  - Read-only MCP v2 (stdio: kraal_node_status, kraal_node_check)  |
+|  PRIMARY CONTROL NODE: herdr-app (UI) + kraalctl CLI + MCP        |
+|  - Explicit Kraal VM registry (~/.config/kraal/nodes.json)        |
+|  - Unified multi-node view (node status + agent status --json)    |
+|  - Read-only MCP v2 (stdio: kraal_node_status, kraal_node_check,  |
+|    kraal_agent_status)                                            |
 |  - Manual epic placement (v1) -> Readiness+load scheduler (v2)    |
 +---------------------------+-----------------------+---------------+
                             | SSH socket forwarding | SSH socket forwarding
                             | (opt. over Tailscale) | (opt. over Tailscale)
                             v                       v
 +-------------------------------+       +-------------------------------+
-|  KRAAL NODE: <local-laptop>   |       |  KRAAL NODE: <remote-node>    |
-|  - herdr-core (hc daemon)     |       |  - herdr-core (hc daemon)     |
-|  - harnesses (claude, agy...) |       |  - harnesses (claude, agy...) |
-|  - parallel-work + worktrees  |       |  - parallel-work + worktrees  |
-|  - user toolchain (mise/apt)  |       |  - user toolchain (mise/apt)  |
-|  - readiness & load probe     |       |  - readiness & load probe     |
+|  LOCAL WORKSTATION (--local)  |       |  REMOTE KRAAL VM NODE         |
+|  - herdr-core (hc daemon)     |       |  - isolated VM (hypervisors   |
+|  - harnesses (claude, agy...) |       |    excluded from nodes.json)  |
+|  - parallel-work + worktrees  |       |  - herdr-core (hc daemon)     |
+|  - fail-open telemetry hook   |       |  - harnesses + parallel-work  |
+|  - local autonomy (--local)   |       |  - autonomous local telemetry |
 +---------------+---------------+       +---------------+---------------+
                 |                                       |
                 +------------+-------------+------------+
@@ -37,13 +39,13 @@
             +-------------------------------------------+
 ```
 
-- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain) + federated multi-node `herdr-app` + `kraalctl` CLI (`node init`, `node check`, `node sync`, `node status`, `mcp`; short alias `krl`).
+- **Mandatory core:** A Kraal node (`herdr-core` + harnesses + `parallel-work` + extensible user toolchain + optional standalone fail-open telemetry collector `scripts/telemetry/`) + federated multi-node `herdr-app` + `kraalctl` CLI (`node init`, `node check`, `node sync`, `node status`, `agent status [--local]`, `mcp`; short alias `krl`).
 - **Core-first package layering ([ADR 0011](decisions/0011-core-first-cli-mcp-ui.md)):**
-  - **Pure core (`src/hc/`, `src/node/`):** Owns `hc` transport/protocol, node diagnostics, node status probes, structured reason codes (`reasonCode` + optional `value`), and cooperative `AbortSignal` timeout budgets. Core modules never import from `src/cli/`, `src/mcp/`, `src/bin/`, or `commander`; enforced in CI by `eslint-plugin-boundaries` and a boundary contract test.
-  - **Thin adapters (`src/cli/`, `src/mcp/`):** `commander` CLI and read-only MCP v2 server (`@modelcontextprotocol/server@2.6.0`, `stdio` transport exposing strictly read-only `kraal_node_status` and `kraal_node_check` with zero write/exec tools).
-  - **Explicit `package.json` `exports`:** Separates core entrypoints (`"."`, `"./hc"`, `"./node"`) from the CLI entrypoint (`"./cli"`).
-  - **Dual UI integration:** Local Desktop UI (`herdr-app` / `pw-desk`) consumes `kraalctl node status --json`; Web Admin Dashboard extends the Cookout fork (`The-Dave-Stack/cookout`).
-- **One node = one environment ([ADR 0007](decisions/0007-node-equals-environment.md)):** Small hosts run 1 native node directly on the OS; larger hosts can run **N isolated nodes** (e.g. Incus VMs or containers) on the same physical machine, each connected uniformly via `hc machine add` (`--via` SSH / `incus exec` / `docker exec`). Kraal supports both from M2 onward.
+  - **Pure core (`src/hc/`, `src/node/`, `src/telemetry/`):** Owns `hc` transport/protocol, explicit Kraal node registry (`~/.config/kraal/nodes.json`), node diagnostics (including the 8th `telemetry-collector` check), node status probes, pluggable bounded fan-out telemetry engine + `agents` source, structured reason codes (`reasonCode` + optional `value`), and cooperative `AbortSignal` timeout budgets. Core modules never import from `src/cli/`, `src/mcp/`, `src/bin/`, `commander`, or `@modelcontextprotocol/*`; enforced in CI by `eslint-plugin-boundaries` and `tests/boundaries.test.ts`.
+  - **Thin adapters (`src/cli/`, `src/mcp/`):** `commander` CLI and read-only MCP v2 server (`@modelcontextprotocol/server@2.6.0`, `stdio` transport exposing strictly read-only `kraal_node_status`, `kraal_node_check`, and `kraal_agent_status` with zero write/exec tools; `kraal_agent_status` omits CLI-only `pid` and `sessionId`).
+  - **Explicit `package.json` `exports`:** Separates core entrypoints (`"."`, `"./hc"`, `"./node"`, `"./telemetry"`) from adapter entrypoints (`"./cli"`, `"./mcp"`).
+  - **Dual UI integration:** Local Desktop UI (`herdr-app` / `pw-desk`) consumes `kraalctl node status --json` and `kraalctl agent status --json`; Web Admin Dashboard extends the Cookout fork (`The-Dave-Stack/cookout`).
+- **VM-only remote nodes, explicit registry & local autonomy ([ADR 0007](decisions/0007-node-equals-environment.md), [ADR 0012](decisions/0012-vm-node-topology-and-autonomy.md)):** Remote Kraal worker nodes are always isolated VMs (for example, Incus VMs) declared in `~/.config/kraal/nodes.json` (overridable via `KRAAL_NODES_FILE` / `XDG_CONFIG_HOME`). Physical/hypervisor hosts are excluded and never probed. Each VM runs and writes local telemetry autonomously even when the primary control workstation is offline, and `kraalctl agent status --local` inspects local telemetry + local `hc ls` without requiring `nodes.json` on either a VM or the workstation. Fleet aggregation uses local-first divide-and-conquer collection routed through the primary control workstation in v1/M2 (direct inter-VM mesh is deferred to M3).
 - **Optional collaboration & governance (spans ALL nodes — local and remote alike):** Cookout (one shared board connecting every human and agent across all local and remote nodes uniformly), single-hub policy/gates engine (one authoritative writer for permissions table, ledger, and bridge; every local and remote node attaches with skill + hook only), and chat bridge.
 
 ---
@@ -85,6 +87,6 @@
 
 - **M0 — Read-only `herdr-core`/`herdr-app` remote audit + Threat Model:** Inspect existing remote socket / multi-daemon support, document gaps for `custom-herdr-app`, and complete `docs/threat-model.md`.
 - **M1 — First remote Kraal node (`<remote-node>`, personal repos only):** Native Linux node over SSH/Tailscale with `herdr-core` + harnesses + `parallel-work` + optional Cookout CLI; run one complete personal epic manually on `<remote-node>`.
-- **M2 — `kraalctl` CLI (`host prepare`, `node init`, `node check`, `node sync`, `node status`; alias `krl`):** Repeatable installer, declarative non-secret profile sync, and readiness/quota/load telemetry. Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
+- **M2 — `kraalctl` CLI (`host prepare`, `node init`, `node check`, `node sync`, `node status`, `agent status`, `mcp`; alias `krl`):** Explicit VM node registry, pluggable read-only agent telemetry, repeatable installer, declarative non-secret profile sync, and readiness/quota/load telemetry. Re-evaluate monorepo tooling (e.g. Nx) once real packages exist.
 - **M3 — Auto-scheduler (v2 placement):** Automated readiness + quota + load placement (and cross-node lanes once epic state sync exists).
 - **M4 — Multi-user / Team packaging:** Optional Incus VM wrapper + Cookout + generic single-hub policy/gates engine + chat gateway.

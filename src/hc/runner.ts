@@ -19,6 +19,8 @@ export interface HcExecOptions {
 export interface HcRunner {
   machineLs(options?: HcExecOptions): Promise<HcExecResult>;
   execOnNode(node: string, args: readonly string[], options?: HcExecOptions): Promise<HcExecResult>;
+  terminalLs?(options?: HcExecOptions): Promise<HcExecResult>;
+  terminalGet?(terminal: string, options?: HcExecOptions): Promise<HcExecResult>;
 }
 
 export type ExecFileFn = (
@@ -78,6 +80,19 @@ export function assertValidNodeName(node: string): void {
   if (node.length === 0 || node.trim() !== node || /\s/.test(node) || node.startsWith('-')) {
     throw new Error(
       `Invalid node name "${node}": must be non-empty, contain no whitespace, and not start with "-".`,
+    );
+  }
+}
+
+function assertValidTerminalId(terminal: string): void {
+  if (
+    terminal.length === 0 ||
+    terminal.trim() !== terminal ||
+    /\s/.test(terminal) ||
+    terminal.startsWith('-')
+  ) {
+    throw new Error(
+      `Invalid terminal id "${terminal}": must be non-empty, contain no whitespace, and not start with "-".`,
     );
   }
 }
@@ -517,6 +532,23 @@ export function createHcRunner(options: CreateHcRunnerOptions = {}): HcRunner {
           ? sanitizeLocalTimeoutMs(execOptions.timeoutMs)
           : defaultTimeoutMs;
       return invoke(['machine', 'ls', '--json'], timeoutMs, execOptions?.signal);
+    },
+
+    terminalLs(execOptions?: HcExecOptions): Promise<HcExecResult> {
+      const timeoutMs =
+        execOptions?.timeoutMs !== undefined
+          ? sanitizeLocalTimeoutMs(execOptions.timeoutMs)
+          : defaultTimeoutMs;
+      return invoke(['ls', '--json'], timeoutMs, execOptions?.signal);
+    },
+
+    terminalGet(terminal: string, execOptions?: HcExecOptions): Promise<HcExecResult> {
+      assertValidTerminalId(terminal);
+      const timeoutMs =
+        execOptions?.timeoutMs !== undefined
+          ? sanitizeLocalTimeoutMs(execOptions.timeoutMs)
+          : defaultTimeoutMs;
+      return invoke(['get', terminal, '--json'], timeoutMs, execOptions?.signal);
     },
 
     execOnNode(

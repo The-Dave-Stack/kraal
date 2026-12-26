@@ -23,6 +23,7 @@ export default tseslint.config(
       'boundaries/elements': [
         { type: 'hc', pattern: 'src/hc' },
         { type: 'node', pattern: 'src/node' },
+        { type: 'telemetry', pattern: 'src/telemetry' },
         { type: 'cli', pattern: 'src/cli' },
         { type: 'mcp', pattern: 'src/mcp' },
         { type: 'bin', pattern: 'src/bin' },
@@ -52,9 +53,17 @@ export default tseslint.config(
               ],
             },
             {
+              from: { element: { type: 'telemetry' } },
+              allow: [
+                { to: { element: { types: ['telemetry', 'node', 'hc'] } } },
+                { to: { origin: 'core' } },
+                { to: { origin: 'external' } },
+              ],
+            },
+            {
               from: { element: { type: 'cli' } },
               allow: [
-                { to: { element: { types: ['cli', 'node', 'hc', 'mcp'] } } },
+                { to: { element: { types: ['cli', 'telemetry', 'node', 'hc', 'mcp'] } } },
                 { to: { origin: 'core' } },
                 { to: { origin: 'external' } },
               ],
@@ -62,7 +71,7 @@ export default tseslint.config(
             {
               from: { element: { type: 'mcp' } },
               allow: [
-                { to: { element: { types: ['mcp', 'node', 'hc'] } } },
+                { to: { element: { types: ['mcp', 'telemetry', 'node', 'hc'] } } },
                 { to: { origin: 'core' } },
                 { to: { origin: 'external' } },
               ],
@@ -74,7 +83,7 @@ export default tseslint.config(
             {
               from: { file: { categories: 'index' } },
               allow: [
-                { to: { element: { types: ['hc', 'node', 'cli', 'mcp'] } } },
+                { to: { element: { types: ['hc', 'node', 'telemetry', 'cli', 'mcp'] } } },
                 { to: { origin: 'core' } },
               ],
             },
@@ -84,7 +93,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/hc/**/*.ts', 'src/node/**/*.ts'],
+    files: ['src/hc/**/*.ts', 'src/node/**/*.ts', 'src/telemetry/**/*.ts'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -92,41 +101,49 @@ export default tseslint.config(
           paths: [
             {
               name: 'commander',
-              message: 'Core layers (src/hc, src/node) must not import "commander".',
+              message: 'Core layers (src/hc, src/node, src/telemetry) must not import "commander".',
             },
             {
               name: 'kraal-platform/cli',
-              message: 'Core layers (src/hc, src/node) must not import "kraal-platform/cli".',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import "kraal-platform/cli".',
             },
             {
               name: 'kraal-platform/mcp',
-              message: 'Core layers (src/hc, src/node) must not import "kraal-platform/mcp".',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import "kraal-platform/mcp".',
             },
           ],
           patterns: [
             {
               group: ['commander/*'],
-              message: 'Core layers (src/hc, src/node) must not import "commander" subpaths.',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import "commander" subpaths.',
             },
             {
               group: ['@modelcontextprotocol/*'],
-              message: 'Core layers (src/hc, src/node) must not import "@modelcontextprotocol/*".',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import "@modelcontextprotocol/*".',
             },
             {
               group: ['kraal-platform/cli/*', 'kraal-platform/mcp/*'],
-              message: 'Core layers (src/hc, src/node) must not import CLI or MCP entrypoints.',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import CLI or MCP entrypoints.',
             },
             {
               group: ['../cli/*', '../cli/**', '**/cli/*'],
-              message: 'Core layers (src/hc, src/node) must not import from src/cli/.',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import from src/cli/.',
             },
             {
               group: ['../mcp/*', '../mcp/**', '**/mcp/*'],
-              message: 'Core layers (src/hc, src/node) must not import from src/mcp/.',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import from src/mcp/.',
             },
             {
               group: ['../bin/*', '../bin/**', '**/bin/*'],
-              message: 'Core layers (src/hc, src/node) must not import from src/bin/.',
+              message:
+                'Core layers (src/hc, src/node, src/telemetry) must not import from src/bin/.',
             },
           ],
         },
@@ -137,7 +154,7 @@ export default tseslint.config(
           selector:
             'ImportExpression[source.value=/^(commander(\\/|$)|@modelcontextprotocol(\\/|$)|kraal-platform\\/(cli|mcp)(\\/|$))/]',
           message:
-            'Core layers (src/hc, src/node) must not dynamically import CLI or MCP packages.',
+            'Core layers (src/hc, src/node, src/telemetry) must not dynamically import CLI or MCP packages.',
         },
       ],
     },

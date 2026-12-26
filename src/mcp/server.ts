@@ -12,6 +12,11 @@ import {
   getNodesStatus,
   runNodeChecks,
 } from '../node/index.js';
+import {
+  getAgentsStatus,
+  stripSensitiveAgentFieldsForMcp,
+  TELEMETRY_DEFAULT_PER_NODE_TIMEOUT_MS,
+} from '../telemetry/index.js';
 
 export const MCP_SERVER_NAME = 'kraal-platform' as const;
 export const DEFAULT_MCP_SERVER_VERSION = '0.1.0' as const;
@@ -19,6 +24,7 @@ export const DEFAULT_MCP_SERVER_VERSION = '0.1.0' as const;
 export const MCP_TOOL_NAMES = {
   NODE_STATUS: 'kraal_node_status',
   NODE_CHECK: 'kraal_node_check',
+  AGENT_STATUS: 'kraal_agent_status',
 } as const;
 
 export const MIN_MCP_TIMEOUT_MS = 100;
@@ -68,6 +74,32 @@ export const nodeNameInputSchema = z.string().superRefine((value, ctx) => {
 export const nodeCheckInputSchema = z
   .object({
     node: nodeNameInputSchema.describe('Registered node name in hc.'),
+  })
+  .strict();
+
+export const agentStatusInputSchema = z
+  .object({
+    local: z
+      .boolean()
+      .describe(
+        'Collect local agent telemetry and local hc terminals without requiring nodes.json.',
+      )
+      .optional(),
+    timeoutMs: timeoutMsSchema
+      .describe(
+        `Total status timeout budget in milliseconds (${MIN_MCP_TIMEOUT_MS}-${MAX_MCP_TIMEOUT_MS}).`,
+      )
+      .optional(),
+    perNodeTimeoutMs: timeoutMsSchema
+      .describe(
+        `Per-node collection timeout in milliseconds (${MIN_MCP_TIMEOUT_MS}-${MAX_MCP_TIMEOUT_MS}).`,
+      )
+      .optional(),
+    totalTimeoutMs: timeoutMsSchema
+      .describe(
+        `Total status operation timeout budget in milliseconds (${MIN_MCP_TIMEOUT_MS}-${MAX_MCP_TIMEOUT_MS}).`,
+      )
+      .optional(),
   })
   .strict();
 
@@ -121,7 +153,7 @@ export function createKraalMcpServer(options: CreateKraalMcpServerOptions = {}):
     MCP_TOOL_NAMES.NODE_STATUS,
     {
       title: 'Kraal Node Status',
-      description: 'Read-only reachability status for all nodes registered in hc.',
+      description: 'Read-only reachability status for all registered Kraal nodes.',
       inputSchema: nodeStatusInputSchema,
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
@@ -180,6 +212,44 @@ export function createKraalMcpServer(options: CreateKraalMcpServerOptions = {}):
         };
       } catch {
         return buildErrorResult('MCP_TOOL_ERROR', 'Failed to run node checks.');
+      }
+    },
+  );
+
+  server.registerTool(
+    MCP_TOOL_NAMES.AGENT_STATUS,
+    {
+      title: 'Kraal Agent Status',
+      description:
+        'Read-only live coding-agent telemetry across registered Kraal nodes (or locally with local: true).',
+      inputSchema: agentStatusInputSchema,
+      annotations: READ_ONLY_TOOL_ANNOTATIONS,
+    },
+    async (args, ctx) => {
+      const totalTimeoutMs = args.totalTimeoutMs ?? args.timeoutMs;
+      const perNodeTimeoutMs =
+        args.perNodeTimeoutMs ??
+        (args.timeoutMs !== undefined
+          ? Math.min(TELEMETRY_DEFAULT_PER_NODE_TIMEOUT_MS, args.timeoutMs)
+          : undefined);
+
+      try {
+        const rawResult = await getAgentsStatus(hc, {
+          includeProcessIdentity: false,
+          ...(args.local !== undefined ? { local: args.local } : {}),
+          ...(totalTimeoutMs !== undefined ? { totalTimeoutMs } : {}),
+          ...(perNodeTimeoutMs !== undefined ? { perNodeTimeoutMs } : {}),
+          signal: ctx.mcpReq.signal,
+        });
+        const result = stripSensitiveAgentFieldsForMcp(rawResult);
+
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+          structuredContent: result as unknown as Record<string, unknown>,
+          ...(result.ok ? {} : { isError: true }),
+        };
+      } catch {
+        return buildErrorResult('MCP_TOOL_ERROR', 'Failed to retrieve agent status.');
       }
     },
   );

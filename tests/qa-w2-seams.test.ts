@@ -35,6 +35,7 @@ const EXPECTED_CHECK_IDS = [
   'binaries-launchers',
   'shell-network',
   'operator-auth',
+  'telemetry-collector',
 ] as const;
 
 const VALID_OVERALL_STATUSES = new Set(['pass', 'warn', 'fail']);
@@ -176,6 +177,11 @@ if (args[0] === 'exec') {
     process.exit(0);
   }
 
+  if (script.includes('TELEMETRY_%s')) {
+    process.stdout.write('TELEMETRY_CLAUDE=configured\\nTELEMETRY_AGY=absent\\n');
+    process.exit(0);
+  }
+
   process.stderr.write('unexpected fake hc exec script: ' + remoteArgs.join(' ') + '\\n');
   process.exit(2);
 }
@@ -192,7 +198,7 @@ function assertValidNodeCheckReport(report: NodeCheckReport, expectedNode: strin
   expect(typeof report.durationMs).toBe('number');
   expect(report.durationMs).toBeGreaterThanOrEqual(0);
   expect(Array.isArray(report.checks)).toBe(true);
-  expect(report.checks).toHaveLength(7);
+  expect(report.checks).toHaveLength(8);
   expect(report.checks.map((c: CheckResult) => c.id)).toEqual([...EXPECTED_CHECK_IDS]);
 
   for (const check of report.checks) {
@@ -350,7 +356,8 @@ describe('Wave 2 cross-lane seams (CLI binary, node check, and README contract)'
         expect(res.stdout).toContain('Binaries & interactive launchers');
         expect(res.stdout).toContain('Shell, network, latency & versions');
         expect(res.stdout).toContain('Operator auth readiness');
-        expect(res.stdout).toMatch(/Overall: PASS \(6 pass, 0 warn, 0 fail, 1 info\) in \d+ms/);
+        expect(res.stdout).toContain('Agent telemetry collector');
+        expect(res.stdout).toMatch(/Overall: PASS \(7 pass, 0 warn, 0 fail, 1 info\) in \d+ms/);
       },
     );
 
@@ -380,7 +387,7 @@ describe('Wave 2 cross-lane seams (CLI binary, node check, and README contract)'
         expect(tableRes.stderr).toBe('');
         expect(tableRes.hcCalls).toEqual([['machine', 'ls', '--json']]);
         expect(tableRes.stdout).toContain('FAIL');
-        expect(tableRes.stdout).toMatch(/Overall: FAIL \(0 pass, 0 warn, 1 fail, 6 info\)/);
+        expect(tableRes.stdout).toMatch(/Overall: FAIL \(0 pass, 0 warn, 1 fail, 7 info\)/);
       },
     );
 
@@ -484,7 +491,7 @@ describe('Wave 2 cross-lane seams (CLI binary, node check, and README contract)'
       }
 
       const liveChecks = liveReport['checks'] as Array<Record<string, unknown>>;
-      expect(liveChecks).toHaveLength(7);
+      expect(liveChecks).toHaveLength(8);
       for (const check of liveChecks) {
         const keys = Object.keys(check);
         for (const reqKey of documentedRequiredCheckKeys) {

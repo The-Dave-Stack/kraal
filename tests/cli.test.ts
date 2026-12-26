@@ -1,11 +1,21 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { runCli } from '../src/cli/run.js';
-import type { CliIo, McpHandler, NodeCheckHandler, NodeStatusHandler } from '../src/cli/run.js';
+import type {
+  AgentStatusHandler,
+  CliIo,
+  McpHandler,
+  NodeCheckHandler,
+  NodeStatusHandler,
+} from '../src/cli/run.js';
 import { getPackageVersion } from '../src/cli/version.js';
 import type { HcExecResult, HcRunner } from '../src/hc/runner.js';
 import type { NodeCheckReport } from '../src/node/check-types.js';
 import type { NodesStatusResult } from '../src/node/status-types.js';
+import type { AgentsStatusResult } from '../src/telemetry/index.js';
 
 function createCapturedIo(): { io: CliIo; stdout: () => string; stderr: () => string } {
   let out = '';
@@ -36,6 +46,32 @@ function okExec(stdout: string, durationMs = 20): HcExecResult {
 }
 
 describe('runCli', () => {
+  const tempDirs: string[] = [];
+  const originalNodesFile = process.env['KRAAL_NODES_FILE'];
+
+  function setTempNodesRegistry(names: string[]): string {
+    const dir = mkdtempSync(join(tmpdir(), 'kraal-cli-nodes-'));
+    tempDirs.push(dir);
+    const file = join(dir, 'nodes.json');
+    writeFileSync(
+      file,
+      JSON.stringify({ schemaVersion: '1', nodes: names.map((name) => ({ name })) }),
+      'utf8',
+    );
+    process.env['KRAAL_NODES_FILE'] = file;
+    return file;
+  }
+
+  afterEach(() => {
+    if (originalNodesFile === undefined) {
+      delete process.env['KRAAL_NODES_FILE'];
+    } else {
+      process.env['KRAAL_NODES_FILE'] = originalNodesFile;
+    }
+    while (tempDirs.length > 0) {
+      rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    }
+  });
   it.each([{ argv: ['--help'] }, { argv: ['-h'] }, { argv: [] }])(
     'prints root help and exits 0 for $argv',
     async ({ argv }) => {
@@ -105,7 +141,7 @@ describe('runCli', () => {
     const report = JSON.parse(capture.stdout()) as NodeCheckReport;
     expect(report.node).toBe('node-1');
     expect(report.overallStatus).toBe('fail');
-    expect(report.checks).toHaveLength(7);
+    expect(report.checks).toHaveLength(8);
     expect(report.checks[0]?.id).toBe('transport');
     expect(report.checks[0]?.status).toBe('fail');
     expect(hc.execOnNode).not.toHaveBeenCalled();
@@ -181,6 +217,7 @@ describe('runCli', () => {
   );
 
   it('runs default node status handler with --json and exits 0 on empty fleet', async () => {
+    setTempNodesRegistry([]);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => okExec(JSON.stringify({ machines: [] }))),
@@ -199,6 +236,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler in human mode and exits 0', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () =>
@@ -220,6 +258,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler and exits 1 with structured JSON error when hc fails', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => ({
@@ -242,6 +281,7 @@ describe('runCli', () => {
   });
 
   it('runs default node status handler in human mode and writes error to stderr with exit 1 when hc fails', async () => {
+    setTempNodesRegistry(['node-1']);
     const capture = createCapturedIo();
     const hc: HcRunner = {
       machineLs: vi.fn(async () => okExec('not-json')),
@@ -273,6 +313,110 @@ describe('runCli', () => {
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith({ json: true, timeoutMs: 2500 }, { hc, io: capture.io });
     expect(capture.stdout()).toBe('status:json=true:timeout=2500\n');
+    expect(capture.stderr()).toBe('');
+  });
+
+  it.each([{ argv: ['agent', '--help'] }, { argv: ['agent', '-h'] }])(
+    'prints agent subcommand help and exits 0 for $argv',
+    async ({ argv }) => {
+      const capture = createCapturedIo();
+      const code = await runCli(argv, { io: capture.io });
+
+      expect(code).toBe(0);
+      expect(capture.stdout()).toContain('kraalctl agent');
+      expect(capture.stdout()).toContain('status');
+      expect(capture.stderr()).toBe('');
+    },
+  );
+
+  it.each([{ argv: ['agent', 'status', '--help'] }, { argv: ['agent', 'status', '-h'] }])(
+    'prints agent status help and exits 0 for $argv',
+    async ({ argv }) => {
+      const capture = createCapturedIo();
+      const code = await runCli(argv, { io: capture.io });
+
+      expect(code).toBe(0);
+      expect(capture.stdout()).toContain(
+        'kraalctl agent status [--json] [--local] [--timeout <ms>]',
+      );
+      expect(capture.stdout()).toContain('--json');
+      expect(capture.stdout()).toContain('--local');
+      expect(capture.stdout()).toContain('--timeout');
+      expect(capture.stderr()).toBe('');
+    },
+  );
+
+  it('runs default agent status handler with --json in fleet mode and exits 0', async () => {
+    setTempNodesRegistry(['node-1']);
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(async () =>
+        okExec(JSON.stringify({ machines: [{ name: 'node-1', state: 'connected' }] })),
+      ),
+      execOnNode: vi.fn(async () =>
+        okExec(JSON.stringify({ collectorConfigured: { claude: true, agy: true }, terminals: [] })),
+      ),
+    };
+
+    const code = await runCli(['agent', 'status', '--json'], { io: capture.io, hc });
+
+    expect(code).toBe(0);
+    expect(capture.stderr()).toBe('');
+    const parsed = JSON.parse(capture.stdout()) as AgentsStatusResult;
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw new Error('Expected ok');
+    expect(parsed.source).toBe('agents');
+    expect(parsed.nodes[0]?.node).toBe('node-1');
+  });
+
+  it('runs default agent status handler with --local without nodes.json and exits 1 when hc is missing', async () => {
+    process.env['KRAAL_NODES_FILE'] = '/tmp/nonexistent-kraal-nodes-for-local-test.json';
+    const capture = createCapturedIo();
+    const hc: HcRunner = {
+      machineLs: vi.fn(),
+      execOnNode: vi.fn(),
+      terminalLs: vi.fn(async () => ({
+        stdout: '',
+        stderr: 'spawn hc ENOENT',
+        exitCode: 127,
+        durationMs: 1,
+      })),
+    };
+
+    const code = await runCli(['agent', 'status', '--local', '--json'], { io: capture.io, hc });
+
+    expect(code).toBe(1);
+    expect(capture.stderr()).toBe('');
+    expect(hc.machineLs).not.toHaveBeenCalled();
+    const parsed = JSON.parse(capture.stdout()) as AgentsStatusResult;
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) throw new Error('Expected error');
+    expect(parsed.error.code).toBe('HC_MISSING');
+  });
+
+  it('delegates agent status [--json] [--local] [--timeout <ms>] to injected agentStatusHandler', async () => {
+    const capture = createCapturedIo();
+    const hc = createDummyHc();
+    const handler = vi.fn<AgentStatusHandler>(async (options, ctx) => {
+      ctx.io.stdout(
+        `agent:json=${String(options.json)}:local=${String(options.local)}:timeout=${String(options.timeoutMs)}\n`,
+      );
+      return 0;
+    });
+
+    const code = await runCli(['agent', 'status', '--json', '--local', '--timeout', '2500'], {
+      io: capture.io,
+      hc,
+      agentStatusHandler: handler,
+    });
+
+    expect(code).toBe(0);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith(
+      { json: true, local: true, timeoutMs: 2500 },
+      { hc, io: capture.io },
+    );
+    expect(capture.stdout()).toBe('agent:json=true:local=true:timeout=2500\n');
     expect(capture.stderr()).toBe('');
   });
 
@@ -333,6 +477,12 @@ describe('runCli', () => {
     { argv: ['node', 'status', '--timeout', 'abc'], expectedPattern: /Invalid --timeout/i },
     { argv: ['node', 'status', '--timeout', '500ms'], expectedPattern: /Invalid --timeout/i },
     { argv: ['node', 'status', '--timeout', '1.5'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['agent'], expectedPattern: /missing subcommand/i },
+    { argv: ['agent', 'bogus'], expectedPattern: /unknown subcommand "agent bogus"/i },
+    { argv: ['agent', 'status', 'extra'], expectedPattern: /too many arguments/i },
+    { argv: ['agent', 'status', '--bogus'], expectedPattern: /unknown option '--bogus'/i },
+    { argv: ['agent', 'status', '--timeout', '0'], expectedPattern: /Invalid --timeout/i },
+    { argv: ['agent', 'status', '--timeout', 'abc'], expectedPattern: /Invalid --timeout/i },
     { argv: ['mcp', 'extra'], expectedPattern: /too many arguments/i },
     { argv: ['mcp', '--bogus'], expectedPattern: /unknown option '--bogus'/i },
   ])(

@@ -9,6 +9,7 @@ import { checkLeastPrivilege } from './checks/least-privilege.js';
 import { checkOperatorAuth } from './checks/operator-auth.js';
 import { checkSandboxSysctl } from './checks/sandbox-sysctl.js';
 import { checkShellNetwork } from './checks/shell-network.js';
+import { checkTelemetryCollector } from './checks/telemetry.js';
 import { checkTransport } from './checks/transport.js';
 import { buildResult } from './checks/utils.js';
 
@@ -102,6 +103,14 @@ export async function runNodeChecks(
         0,
         skippedOpts,
       ),
+      buildResult(
+        'telemetry-collector',
+        'Agent telemetry collector',
+        'info',
+        'Skipped: node transport is not connected',
+        0,
+        skippedOpts,
+      ),
     ];
 
     const checks = [transport, ...skipped];
@@ -115,15 +124,23 @@ export async function runNodeChecks(
     };
   }
 
-  const [hcInternal, sandboxSysctl, leastPrivilege, binariesLaunchers, shellNetwork, operatorAuth] =
-    await Promise.all([
-      checkHcInternal(resolvedNode, hc, signal),
-      checkSandboxSysctl(resolvedNode, hc, signal),
-      checkLeastPrivilege(resolvedNode, hc, signal),
-      checkBinariesLaunchers(resolvedNode, hc, signal),
-      checkShellNetwork(resolvedNode, hc, latencyWarnMs, minNodeMajor, signal),
-      checkOperatorAuth(resolvedNode, hc, signal),
-    ]);
+  const [
+    hcInternal,
+    sandboxSysctl,
+    leastPrivilege,
+    binariesLaunchers,
+    shellNetwork,
+    operatorAuth,
+    telemetryCollector,
+  ] = await Promise.all([
+    checkHcInternal(resolvedNode, hc, signal),
+    checkSandboxSysctl(resolvedNode, hc, signal),
+    checkLeastPrivilege(resolvedNode, hc, signal),
+    checkBinariesLaunchers(resolvedNode, hc, signal),
+    checkShellNetwork(resolvedNode, hc, latencyWarnMs, minNodeMajor, signal),
+    checkOperatorAuth(resolvedNode, hc, signal),
+    checkTelemetryCollector(resolvedNode, hc, signal),
+  ]);
 
   const checks: CheckResult[] = [
     transport,
@@ -133,6 +150,7 @@ export async function runNodeChecks(
     binariesLaunchers,
     shellNetwork,
     operatorAuth,
+    telemetryCollector,
   ];
 
   const durationMs = Math.max(0, Math.round(performance.now() - startedAt));

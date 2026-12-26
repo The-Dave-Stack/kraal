@@ -35,6 +35,22 @@ export type NodeStatusHandler = (
   context: NodeStatusContext,
 ) => Promise<number>;
 
+export interface AgentStatusOptions {
+  json: boolean;
+  local: boolean;
+  timeoutMs?: number;
+}
+
+export interface AgentStatusContext {
+  hc: HcRunner;
+  io: CliIo;
+}
+
+export type AgentStatusHandler = (
+  options: AgentStatusOptions,
+  context: AgentStatusContext,
+) => Promise<number>;
+
 export interface McpContext {
   hc: HcRunner;
   version: string;
@@ -48,6 +64,7 @@ export interface CliDeps {
   hc?: HcRunner;
   nodeCheckHandler?: NodeCheckHandler;
   nodeStatusHandler?: NodeStatusHandler;
+  agentStatusHandler?: AgentStatusHandler;
   mcpHandler?: McpHandler;
 }
 
@@ -57,6 +74,7 @@ export interface CliRuntime {
   hc: HcRunner;
   nodeCheckHandler: NodeCheckHandler;
   nodeStatusHandler: NodeStatusHandler;
+  agentStatusHandler: AgentStatusHandler;
   mcpHandler: McpHandler;
   setExitCode: (code: number) => void;
 }
